@@ -1,21 +1,54 @@
+import { OrderStatus, TrackingStatus } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import type { GetTrackingQuery } from "./tracking.schema.js";
 
+async function getCheckoutLinks() {
+	const setting = await prisma.setting.findUnique({
+		where: { id: "singleton" },
+		select: {
+			googleFormUrl: true,
+			shopeeCheckoutUrl: true,
+			checkoutStartDate: true,
+			checkoutEndDate: true,
+			googleFormOpen: true,
+			shopeeOpen: true,
+		},
+	});
+	if (!setting) return null;
+	return {
+		google_form_url: setting.googleFormUrl,
+		shopee_checkout_url: setting.shopeeCheckoutUrl,
+		checkout_start_date: setting.checkoutStartDate,
+		checkout_end_date: setting.checkoutEndDate,
+		google_form_open: setting.googleFormOpen,
+		shopee_open: setting.shopeeOpen,
+	};
+}
+
 export async function getTrackings(buyerId: string, query: GetTrackingQuery) {
 	const { skip, take } = getPaginationArgs(query);
 
-	// Buyer can only see tracking for batches where they have an invoice
+	// Buyer sees tracking for batches where they have an invoice, batch item, or active order
 	const where = {
 		batch: {
-			invoices: {
-				some: { buyerId },
-			},
+			OR: [
+				{ invoices: { some: { buyerId } } },
+				{ items: { some: { buyerId } } },
+				{
+					orders: {
+						some: {
+							buyerId,
+							orderStatus: { not: OrderStatus.CANCELLED },
+						},
+					},
+				},
+			],
 		},
 	};
 
-	const [trackings, total] = await Promise.all([
+	const [trackings, total, checkoutLinks] = await Promise.all([
 		prisma.tracking.findMany({
 			where,
 			skip,
@@ -46,6 +79,7 @@ export async function getTrackings(buyerId: string, query: GetTrackingQuery) {
 			},
 		}),
 		prisma.tracking.count({ where }),
+		getCheckoutLinks(),
 	]);
 
 	const data = trackings.map((t) => ({
@@ -60,6 +94,8 @@ export async function getTrackings(buyerId: string, query: GetTrackingQuery) {
 		notes: t.notes,
 		is_archived: t.isArchived,
 		batch: t.batch,
+		...(t.trackingStatus === TrackingStatus.BISA_DI_CO &&
+			checkoutLinks && { checkout_links: checkoutLinks }),
 		created_at: t.createdAt,
 		updated_at: t.updatedAt,
 	}));
@@ -67,14 +103,26 @@ export async function getTrackings(buyerId: string, query: GetTrackingQuery) {
 	return { data, meta: buildMeta(total, query.page, query.limit) };
 }
 
-export async function getTrackingById(buyerId: string, trackingId: string) {
+export async function getTrackingById(
+	buyerId: string,
+	trackingOrBatchId: string,
+) {
 	const tracking = await prisma.tracking.findFirst({
 		where: {
-			id: trackingId,
+			OR: [{ id: trackingOrBatchId }, { batchId: trackingOrBatchId }],
 			batch: {
-				invoices: {
-					some: { buyerId },
-				},
+				OR: [
+					{ invoices: { some: { buyerId } } },
+					{ items: { some: { buyerId } } },
+					{
+						orders: {
+							some: {
+								buyerId,
+								orderStatus: { not: OrderStatus.CANCELLED },
+							},
+						},
+					},
+				],
 			},
 		},
 		select: {
@@ -106,6 +154,11 @@ export async function getTrackingById(buyerId: string, trackingId: string) {
 		throw new AppError(404, "TRACKING_NOT_FOUND", "Tracking tidak ditemukan");
 	}
 
+	const checkoutLinks =
+		tracking.trackingStatus === TrackingStatus.BISA_DI_CO
+			? await getCheckoutLinks()
+			: null;
+
 	return {
 		id: tracking.id,
 		batch_id: tracking.batchId,
@@ -118,6 +171,7 @@ export async function getTrackingById(buyerId: string, trackingId: string) {
 		notes: tracking.notes,
 		is_archived: tracking.isArchived,
 		batch: tracking.batch,
+		...(checkoutLinks && { checkout_links: checkoutLinks }),
 		created_at: tracking.createdAt,
 		updated_at: tracking.updatedAt,
 	};

@@ -2,9 +2,11 @@ import type { Prisma } from "@/generated/prisma/client";
 import {
 	BatchStatus,
 	CountryCode,
+	InvoiceStatus,
 	OrderStatus,
 	Role,
 	TrackingStatus,
+	VerificationStatus,
 } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
@@ -24,7 +26,14 @@ const DEFAULT_DAILY_RATE: Record<string, number> = {
 	INA: 1,
 };
 
-const DEFAULT_FEE_REKAP_TIERS = [
+interface FeeRekapTier {
+	min_pcs: number;
+	max_pcs: number | null;
+	fee: number;
+	label?: string;
+}
+
+const DEFAULT_FEE_REKAP_TIERS: FeeRekapTier[] = [
 	{ min_pcs: 1, max_pcs: 1, fee: 2000, label: "Tier 1 pc" },
 	{ min_pcs: 2, max_pcs: 5, fee: 4000, label: "Tier 2-5 pcs" },
 	{ min_pcs: 6, max_pcs: 10, fee: 6000, label: "Tier 6-10 pcs" },
@@ -40,15 +49,42 @@ const DEFAULT_FEE_REKAP_TIERS = [
 	{ min_pcs: 56, max_pcs: 60, fee: 41000, label: "Tier 56-60 pcs" },
 ];
 
-export function calculateTieredFeeRekap(totalPcs: number): number {
+export function calculateTieredFeeRekap(
+	totalPcs: number,
+	customTiers?: FeeRekapTier[],
+): number {
 	if (totalPcs <= 0) return 0;
-	const matched = DEFAULT_FEE_REKAP_TIERS.find(
-		(tier) => totalPcs >= tier.min_pcs && totalPcs <= tier.max_pcs,
+	const tiers =
+		customTiers && customTiers.length > 0
+			? customTiers
+			: DEFAULT_FEE_REKAP_TIERS;
+	const matched = tiers.find(
+		(tier) =>
+			totalPcs >= tier.min_pcs &&
+			(tier.max_pcs === null || totalPcs <= tier.max_pcs),
 	);
 	if (matched) return matched.fee;
-	// Untuk > 60 pcs, gunakan kelipatan +Rp4.000 tiap 5 pcs di atas 60
+	if (customTiers && customTiers.length > 0) {
+		return tiers[tiers.length - 1]?.fee ?? 0;
+	}
+	// Untuk > 60 pcs pada default tier, gunakan kelipatan +Rp4.000 tiap 5 pcs di atas 60
 	const extraBlocks = Math.ceil((totalPcs - 60) / 5);
 	return 41000 + extraBlocks * 4000;
+}
+
+async function getBatchSettingDefaults() {
+	const setting = await prisma.setting.findUnique({
+		where: { id: "singleton" },
+		select: { dailyRate: true, feeRekapTiers: true },
+	});
+	const dailyRate =
+		setting?.dailyRate && typeof setting.dailyRate === "object"
+			? (setting.dailyRate as Record<string, number>)
+			: DEFAULT_DAILY_RATE;
+	const feeRekapTiers = Array.isArray(setting?.feeRekapTiers)
+		? (setting.feeRekapTiers as unknown as FeeRekapTier[])
+		: undefined;
+	return { dailyRate, feeRekapTiers };
 }
 
 function computeBatchCalculations(params: {
@@ -62,6 +98,8 @@ function computeBatchCalculations(params: {
 	feeRekap: number;
 	feeNyelem: number;
 	items: BatchItemInput[];
+	dailyRateConfig?: Record<string, number>;
+	feeRekapTiersConfig?: FeeRekapTier[];
 }) {
 	const {
 		countryCode,
@@ -74,20 +112,24 @@ function computeBatchCalculations(params: {
 		feeRekap,
 		feeNyelem,
 		items,
+		dailyRateConfig,
+		feeRekapTiersConfig,
 	} = params;
 
 	const totalPcs = items.reduce((sum, item) => sum + (item.pcs || 1), 0);
 	const resolvedFeeRekap =
-		feeRekap > 0 ? feeRekap : calculateTieredFeeRekap(totalPcs);
+		feeRekap > 0
+			? feeRekap
+			: calculateTieredFeeRekap(totalPcs, feeRekapTiersConfig);
 
+	const fallbackRate =
+		dailyRateConfig?.[countryCode] ?? DEFAULT_DAILY_RATE[countryCode] ?? 1;
 	const rate =
-		countryCode === CountryCode.INA
-			? 1
-			: (rateHarian ?? DEFAULT_DAILY_RATE[countryCode] ?? 1);
+		countryCode === CountryCode.INA ? 1 : (rateHarian ?? fallbackRate);
 	const sellerRate =
 		countryCode === CountryCode.INA
 			? 1
-			: (rateSeller ?? rateHarian ?? DEFAULT_DAILY_RATE[countryCode] ?? 1);
+			: (rateSeller ?? rateHarian ?? fallbackRate);
 
 	// Khusus Korea (KR): format input harga dibagi 10.000 (misal 0.2 = 2.000 Won)
 	const krMultiplier = countryCode === CountryCode.KR ? 10000 : 1;
@@ -190,7 +232,10 @@ function computeBatchCalculations(params: {
 	const feeKeseluruhanBatch = whAndProxyIdr + feeGo + resolvedFeeRekap;
 	const sharedOverheadPerPc =
 		totalPcs > 0 ? (shippingIdr + feeKeseluruhanBatch) / totalPcs : 0;
-	const feeNyelemTotal = feeNyelem * totalPcs;
+	const feeNyelemTotal = items.reduce(
+		(sum, item) => sum + (item.feeNyelem ?? feeNyelem) * (item.pcs || 1),
+		0,
+	);
 
 	const computedItems = items.map((item) => {
 		const pcs = item.pcs || 1;
@@ -269,6 +314,8 @@ async function ensureBuyersExist(
 					role: Role.BUYER,
 					isOnboarded: true,
 					isActive: true,
+					approvalStatus: VerificationStatus.APPROVED,
+					approvedAt: new Date(),
 				},
 			});
 		}
@@ -279,13 +326,17 @@ async function syncOrdersForBatch(
 	tx: Prisma.TransactionClient,
 	batch: {
 		id: string;
+		countryCode: CountryCode;
 	},
 	items: Array<{
 		buyerId: string;
+		description: string;
 		pcs: number;
+		hargaPerBuyer?: number | null | undefined;
+		hargaJualPerBuyer?: number | null | undefined;
 	}>,
 ) {
-	if (items.length === 0) return;
+	const isJp = batch.countryCode === CountryCode.JP;
 
 	// Group items by buyerId
 	const itemsByBuyer = new Map<string, typeof items>();
@@ -305,7 +356,12 @@ async function syncOrdersForBatch(
 		if (existingOrder) {
 			await tx.order.update({
 				where: { id: existingOrder.id },
-				data: { itemQty: totalQty },
+				data: {
+					itemQty: totalQty,
+					...(existingOrder.orderStatus === OrderStatus.CANCELLED && {
+						orderStatus: OrderStatus.CONFIRMED,
+					}),
+				},
 			});
 		} else {
 			await tx.order.create({
@@ -316,6 +372,99 @@ async function syncOrdersForBatch(
 					orderStatus: OrderStatus.CONFIRMED,
 				},
 			});
+		}
+
+		// Sync existing unlocked unpaid invoice if already issued for this buyer & batch
+		const existingInvoice = await tx.invoice.findFirst({
+			where: { batchId: batch.id, buyerId },
+			include: {
+				payments: {
+					where: {
+						verificationStatus: {
+							in: [VerificationStatus.PENDING, VerificationStatus.APPROVED],
+						},
+					},
+					select: { id: true },
+				},
+			},
+		});
+
+		if (
+			existingInvoice &&
+			existingInvoice.invoiceStatus !== InvoiceStatus.PAID &&
+			existingInvoice.invoiceStatus !== InvoiceStatus.AWAITING_VERIFICATION &&
+			existingInvoice.payments.length === 0
+		) {
+			let missingPrice = false;
+			const itemDetail = buyerItems.map((i) => {
+				const rawPrice = isJp
+					? (i.hargaJualPerBuyer ?? i.hargaPerBuyer)
+					: i.hargaPerBuyer;
+				if (rawPrice === null || rawPrice === undefined) missingPrice = true;
+				return {
+					item_name: i.description,
+					qty: i.pcs || 1,
+					harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
+				};
+			});
+
+			if (!missingPrice) {
+				const totalAmount = itemDetail.reduce(
+					(sum, d) => sum + d.harga_per_buyer * d.qty,
+					0,
+				);
+				await tx.invoice.update({
+					where: { id: existingInvoice.id },
+					data: {
+						itemDetail: itemDetail as unknown as Prisma.InputJsonValue,
+						totalAmount,
+					},
+				});
+			}
+		}
+	}
+
+	// Cancel orders & clean unpaid 0-payment invoices for buyers removed from batch (e.g. Oper Slot)
+	const activeBuyerIds = [...itemsByBuyer.keys()];
+	const removedOrders = await tx.order.findMany({
+		where: {
+			batchId: batch.id,
+			...(activeBuyerIds.length > 0 && {
+				buyerId: { notIn: activeBuyerIds },
+			}),
+			orderStatus: { not: OrderStatus.CANCELLED },
+		},
+		select: { id: true, buyerId: true },
+	});
+
+	for (const ord of removedOrders) {
+		const inv = await tx.invoice.findFirst({
+			where: { batchId: batch.id, buyerId: ord.buyerId },
+			include: {
+				payments: {
+					select: { id: true, verificationStatus: true },
+				},
+			},
+		});
+
+		const hasActivePayments =
+			inv?.payments.some(
+				(p) =>
+					p.verificationStatus === VerificationStatus.PENDING ||
+					p.verificationStatus === VerificationStatus.APPROVED,
+			) ?? false;
+
+		if (
+			!inv ||
+			(inv.invoiceStatus !== InvoiceStatus.PAID && !hasActivePayments)
+		) {
+			await tx.order.update({
+				where: { id: ord.id },
+				data: { orderStatus: OrderStatus.CANCELLED },
+			});
+			if (inv && inv.payments.length === 0) {
+				await tx.invoice.delete({ where: { id: inv.id } });
+			}
 		}
 	}
 }
@@ -338,6 +487,8 @@ export async function createBatch(input: CreateBatchInput) {
 		);
 	}
 
+	const { dailyRate, feeRekapTiers } = await getBatchSettingDefaults();
+
 	const {
 		resolvedFeeRekap,
 		computedItems,
@@ -356,6 +507,8 @@ export async function createBatch(input: CreateBatchInput) {
 		feeRekap: input.feeRekap,
 		feeNyelem: input.feeNyelem,
 		items: input.items ?? [],
+		dailyRateConfig: dailyRate,
+		...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
 	});
 
 	return prisma.$transaction(async (tx) => {
@@ -466,6 +619,19 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 		}
 	}
 
+	const { dailyRate, feeRekapTiers } = await getBatchSettingDefaults();
+
+	const hasFinancialChange =
+		input.countryCode !== undefined ||
+		input.rateHarian !== undefined ||
+		input.rateSeller !== undefined ||
+		input.shippingFee !== undefined ||
+		input.feeWh !== undefined ||
+		input.feeProxy !== undefined ||
+		input.feeGo !== undefined ||
+		input.feeRekap !== undefined ||
+		input.feeNyelem !== undefined;
+
 	return prisma.$transaction(async (tx) => {
 		const validAdminNyelemId =
 			input.adminNyelemId !== undefined
@@ -475,7 +641,27 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 		let computedFields: ReturnType<typeof computeBatchCalculations> | null =
 			null;
 
-		if (input.items !== undefined) {
+		const itemsForCalculation: BatchItemInput[] | null =
+			input.items !== undefined
+				? input.items
+				: hasFinancialChange && existingBatch.items.length > 0
+					? existingBatch.items.map((item) => ({
+							buyerId: item.buyerId,
+							...(item.buyerName !== null && { buyerName: item.buyerName }),
+							description: item.description,
+							hargaAsli: Number(item.hargaAsli),
+							pcs: item.pcs,
+							feeNyelem:
+								item.feeNyelem !== null ? Number(item.feeNyelem) : null,
+							hargaPerBuyer: null,
+							hargaJualPerBuyer:
+								item.hargaJualPerBuyer !== null
+									? Number(item.hargaJualPerBuyer)
+									: null,
+						}))
+					: null;
+
+		if (itemsForCalculation !== null) {
 			computedFields = computeBatchCalculations({
 				countryCode: nextCountryCode,
 				rateHarian:
@@ -513,7 +699,9 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 					input.feeNyelem !== undefined
 						? input.feeNyelem
 						: Number(existingBatch.feeNyelem),
-				items: input.items,
+				items: itemsForCalculation,
+				dailyRateConfig: dailyRate,
+				...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
 			});
 
 			if (computedFields.computedItems.length > 0) {
@@ -577,9 +765,11 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 				...(input.feeGo !== undefined && {
 					feeGo: input.feeGo,
 				}),
-				...(input.feeRekap !== undefined && {
-					feeRekap: input.feeRekap,
-				}),
+				...(computedFields
+					? { feeRekap: computedFields.resolvedFeeRekap }
+					: input.feeRekap !== undefined
+						? { feeRekap: input.feeRekap }
+						: {}),
 				...(input.feeNyelem !== undefined && {
 					feeNyelem: input.feeNyelem,
 				}),
@@ -632,7 +822,7 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 			},
 		});
 
-		if (computedFields && computedFields.computedItems.length > 0) {
+		if (computedFields) {
 			await syncOrdersForBatch(
 				tx,
 				updatedBatch,
@@ -860,6 +1050,7 @@ export async function deleteBatch(id: string) {
 				select: {
 					items: true,
 					orders: true,
+					invoices: true,
 				},
 			},
 		},
@@ -867,7 +1058,11 @@ export async function deleteBatch(id: string) {
 
 	if (!existingBatch) throw AppError.notFound("Batch tidak ditemukan");
 
-	if (existingBatch._count.items > 0 || existingBatch._count.orders > 0) {
+	if (
+		existingBatch._count.items > 0 ||
+		existingBatch._count.orders > 0 ||
+		existingBatch._count.invoices > 0
+	) {
 		throw AppError.badRequest(
 			"Batch tidak dapat dihapus karena sudah ada pesanan. Silahkan ubah status menjadi CLOSED atau ARCHIVED.",
 		);

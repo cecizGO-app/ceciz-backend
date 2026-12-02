@@ -4,11 +4,14 @@ import {
 	InvoiceStatus,
 	NotificationChannel,
 	NotificationType,
+	OrderStatus,
 	VerificationStatus,
 } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { uploadToR2 } from "@/lib/r2";
+import { validateImageMime } from "@/modules/buyer/payments/upload.middleware";
+import { calcPenalty } from "@/services/penalty.service";
 import type {
 	BulkVerifyPaymentInput,
 	CreatePaymentInput,
@@ -246,6 +249,8 @@ export async function getPayments(query: GetPaymentQueryInput) {
 						id: true,
 						totalAmount: true,
 						penaltyAmount: true,
+						deadlinePayment: true,
+						penaltyWaived: true,
 						invoiceStatus: true,
 						itemDetail: true,
 						batchId: true,
@@ -273,6 +278,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 			: Promise.resolve(undefined),
 	]);
 
+	const penaltyPerDay = await getPenaltyPerDay(prisma);
 	const mappedPayments = payments.map((p) => {
 		const batchCode = p.invoice?.batch
 			? `${p.invoice.batch.countryCode}-${String(p.invoice.batch.batchNumber).padStart(3, "0")}`
@@ -296,6 +302,16 @@ export async function getPayments(query: GetPaymentQueryInput) {
 				.join(", ");
 		}
 
+		const penaltyAmount = p.invoice
+			? p.invoice.invoiceStatus === InvoiceStatus.PAID
+				? Number(p.invoice.penaltyAmount ?? 0)
+				: calcPenalty(
+						p.invoice.deadlinePayment,
+						penaltyPerDay,
+						p.invoice.penaltyWaived,
+					)
+			: 0;
+
 		return {
 			id: p.id,
 			invoiceId: p.invoiceId,
@@ -318,7 +334,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 				batchNumber: p.invoice?.batch?.batchNumber,
 			},
 			amount: Number(p.amount),
-			penaltyAmount: Number(p.invoice?.penaltyAmount ?? 0),
+			penaltyAmount,
 			notes: p.notes,
 			paymentMethod: p.paymentMethod,
 			sumber: p.verifiedById && !p.paymentProofUrl ? "Admin" : "Buyer",
@@ -386,6 +402,164 @@ export async function getPaymentById(id: string) {
 	return payment;
 }
 
+async function getPenaltyPerDay(tx: Prisma.TransactionClient): Promise<number> {
+	const setting = await tx.setting.findUnique({
+		where: { id: "singleton" },
+		select: { penaltyPerDay: true },
+	});
+	return Number(setting?.penaltyPerDay ?? 2000);
+}
+
+async function applyPaymentVerification(
+	tx: Prisma.TransactionClient,
+	existingPayment: {
+		id: string;
+		invoiceId: string;
+		buyerId: string;
+		amount: Prisma.Decimal | number | string;
+		paymentDate: Date;
+		verificationStatus: VerificationStatus;
+		invoice: {
+			id: string;
+			invoiceStatus?: InvoiceStatus;
+			totalAmount: Prisma.Decimal | number | string;
+			deadlinePayment: Date;
+			penaltyWaived: boolean;
+		};
+	},
+	input: VerifyPaymentInput,
+	adminUserId?: string,
+) {
+	if (existingPayment.verificationStatus === input.status) {
+		return tx.payment.findUniqueOrThrow({
+			where: { id: existingPayment.id },
+			include: {
+				buyer: { select: { id: true, name: true, email: true } },
+				invoice: { include: { batch: true } },
+				verifiedBy: { select: { id: true, name: true } },
+			},
+		});
+	}
+
+	const updatedPayment = await tx.payment.update({
+		where: { id: existingPayment.id },
+		data: {
+			verificationStatus: input.status,
+			verifiedById: adminUserId ?? null,
+			verifiedAt: new Date(),
+			rejectReason:
+				input.status === "REJECTED" ? (input.rejectReason ?? null) : null,
+		},
+		include: {
+			buyer: { select: { id: true, name: true, email: true } },
+			invoice: { include: { batch: true } },
+			verifiedBy: { select: { id: true, name: true } },
+		},
+	});
+
+	const approvedSum = await tx.payment.aggregate({
+		_sum: { amount: true },
+		where: {
+			invoiceId: existingPayment.invoiceId,
+			verificationStatus: VerificationStatus.APPROVED,
+		},
+	});
+
+	const totalPaid = Number(approvedSum._sum.amount ?? 0);
+	const invoiceTotal = Number(existingPayment.invoice.totalAmount);
+	const penaltyPerDay = await getPenaltyPerDay(tx);
+	const applicablePenalty = calcPenalty(
+		existingPayment.invoice.deadlinePayment,
+		penaltyPerDay,
+		existingPayment.invoice.penaltyWaived,
+		existingPayment.paymentDate,
+	);
+
+	if (input.status === "APPROVED") {
+		if (totalPaid >= invoiceTotal + applicablePenalty) {
+			await tx.invoice.update({
+				where: { id: existingPayment.invoiceId },
+				data: {
+					invoiceStatus: InvoiceStatus.PAID,
+					penaltyAmount: applicablePenalty,
+				},
+			});
+		} else if (
+			existingPayment.invoice.invoiceStatus ===
+			InvoiceStatus.AWAITING_VERIFICATION
+		) {
+			const pendingCount = await tx.payment.count({
+				where: {
+					invoiceId: existingPayment.invoiceId,
+					verificationStatus: VerificationStatus.PENDING,
+				},
+			});
+			if (pendingCount === 0) {
+				const isOverdue =
+					new Date() > new Date(existingPayment.invoice.deadlinePayment);
+				await tx.invoice.update({
+					where: { id: existingPayment.invoiceId },
+					data: {
+						invoiceStatus: isOverdue
+							? InvoiceStatus.OVERDUE
+							: InvoiceStatus.UNPAID,
+					},
+				});
+			}
+		}
+
+		await tx.notification.create({
+			data: {
+				buyerId: existingPayment.buyerId,
+				channel: NotificationChannel.IN_APP,
+				type: NotificationType.PAYMENT_APPROVED,
+				title: "Pembayaran Disetujui",
+				body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} telah disetujui.`,
+				triggeredByEvent: "PAYMENT_VERIFIED",
+				referenceId: existingPayment.id,
+			},
+		});
+	} else if (input.status === "REJECTED") {
+		if (totalPaid < invoiceTotal + applicablePenalty) {
+			const pendingCount = await tx.payment.count({
+				where: {
+					invoiceId: existingPayment.invoiceId,
+					verificationStatus: VerificationStatus.PENDING,
+				},
+			});
+
+			const isOverdue =
+				new Date() > new Date(existingPayment.invoice.deadlinePayment);
+
+			const revertedStatus =
+				pendingCount > 0
+					? InvoiceStatus.AWAITING_VERIFICATION
+					: isOverdue
+						? InvoiceStatus.OVERDUE
+						: InvoiceStatus.UNPAID;
+
+			await tx.invoice.update({
+				where: { id: existingPayment.invoiceId },
+				data: { invoiceStatus: revertedStatus },
+			});
+		}
+
+		await tx.notification.create({
+			data: {
+				buyerId: existingPayment.buyerId,
+				channel: NotificationChannel.IN_APP,
+				type: NotificationType.PAYMENT_REJECTED,
+				title: "Pembayaran Ditolak",
+				body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} ditolak. Alasan: ${input.rejectReason}`,
+				triggeredByEvent: "PAYMENT_REJECTED",
+				referenceId: existingPayment.id,
+			},
+		});
+	}
+
+	return updatedPayment;
+}
+
 export async function verifyPayment(
 	id: string,
 	input: VerifyPaymentInput,
@@ -404,108 +578,9 @@ export async function verifyPayment(
 		throw AppError.notFound("Pembayaran tidak ditemukan");
 	}
 
-	const result = await prisma.$transaction(async (tx) => {
-		const updatedPayment = await tx.payment.update({
-			where: { id },
-			data: {
-				verificationStatus: input.status,
-				verifiedById: adminUserId ?? null,
-				verifiedAt: new Date(),
-				rejectReason:
-					input.status === "REJECTED" ? (input.rejectReason ?? null) : null,
-			},
-			include: {
-				buyer: { select: { id: true, name: true, email: true } },
-				invoice: { include: { batch: true } },
-				verifiedBy: { select: { id: true, name: true } },
-			},
-		});
-
-		if (input.status === "APPROVED") {
-			const approvedSum = await tx.payment.aggregate({
-				_sum: { amount: true },
-				where: {
-					invoiceId: existingPayment.invoiceId,
-					verificationStatus: VerificationStatus.APPROVED,
-				},
-			});
-
-			const totalPaid = Number(approvedSum._sum.amount ?? 0);
-			const invoiceTotal = Number(existingPayment.invoice.totalAmount);
-
-			if (totalPaid >= invoiceTotal) {
-				await tx.invoice.update({
-					where: { id: existingPayment.invoiceId },
-					data: { invoiceStatus: InvoiceStatus.PAID },
-				});
-			}
-
-			// Notifikasi buyer
-			await tx.notification.create({
-				data: {
-					buyerId: existingPayment.buyerId,
-					channel: NotificationChannel.IN_APP,
-					type: NotificationType.PAYMENT_APPROVED,
-					title: "Pembayaran Disetujui",
-					body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} telah disetujui.`,
-					triggeredByEvent: "PAYMENT_VERIFIED",
-					referenceId: existingPayment.id,
-				},
-			});
-		} else if (input.status === "REJECTED") {
-			const approvedSum = await tx.payment.aggregate({
-				_sum: { amount: true },
-				where: {
-					invoiceId: existingPayment.invoiceId,
-					verificationStatus: VerificationStatus.APPROVED,
-				},
-			});
-
-			const totalPaid = Number(approvedSum._sum.amount ?? 0);
-			const invoiceTotal = Number(existingPayment.invoice.totalAmount);
-
-			if (totalPaid < invoiceTotal) {
-				const pendingCount = await tx.payment.count({
-					where: {
-						invoiceId: existingPayment.invoiceId,
-						verificationStatus: VerificationStatus.PENDING,
-					},
-				});
-
-				const isOverdue =
-					new Date() > new Date(existingPayment.invoice.deadlinePayment);
-
-				const revertedStatus =
-					pendingCount > 0
-						? InvoiceStatus.AWAITING_VERIFICATION
-						: isOverdue
-							? InvoiceStatus.OVERDUE
-							: InvoiceStatus.UNPAID;
-
-				await tx.invoice.update({
-					where: { id: existingPayment.invoiceId },
-					data: { invoiceStatus: revertedStatus },
-				});
-			}
-
-			// Notifikasi penolakan ke buyer
-			await tx.notification.create({
-				data: {
-					buyerId: existingPayment.buyerId,
-					channel: NotificationChannel.IN_APP,
-					type: NotificationType.PAYMENT_REJECTED,
-					title: "Pembayaran Ditolak",
-					body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} ditolak. Alasan: ${input.rejectReason}`,
-					triggeredByEvent: "PAYMENT_REJECTED",
-					referenceId: existingPayment.id,
-				},
-			});
-		}
-
-		return updatedPayment;
-	});
-
-	return result;
+	return prisma.$transaction((tx) =>
+		applyPaymentVerification(tx, existingPayment, input, adminUserId),
+	);
 }
 
 export async function bulkVerifyPayments(
@@ -521,96 +596,18 @@ export async function bulkVerifyPayments(
 			});
 			if (!existingPayment) continue;
 
-			await tx.payment.update({
-				where: { id: paymentId },
-				data: {
-					verificationStatus: input.status,
-					verifiedById: adminUserId ?? null,
-					verifiedAt: new Date(),
-					rejectReason:
-						input.status === "REJECTED" ? (input.rejectReason ?? null) : null,
+			await applyPaymentVerification(
+				tx,
+				existingPayment,
+				{
+					status: input.status,
+					...(input.rejectReason !== undefined && {
+						rejectReason: input.rejectReason,
+					}),
 				},
-			});
+				adminUserId,
+			);
 			updatedCount++;
-
-			if (input.status === "APPROVED") {
-				const approvedSum = await tx.payment.aggregate({
-					_sum: { amount: true },
-					where: {
-						invoiceId: existingPayment.invoiceId,
-						verificationStatus: VerificationStatus.APPROVED,
-					},
-				});
-
-				const totalPaid = Number(approvedSum._sum.amount ?? 0);
-				const invoiceTotal = Number(existingPayment.invoice.totalAmount);
-
-				if (totalPaid >= invoiceTotal) {
-					await tx.invoice.update({
-						where: { id: existingPayment.invoiceId },
-						data: { invoiceStatus: InvoiceStatus.PAID },
-					});
-				}
-
-				await tx.notification.create({
-					data: {
-						buyerId: existingPayment.buyerId,
-						channel: NotificationChannel.IN_APP,
-						type: NotificationType.PAYMENT_APPROVED,
-						title: "Pembayaran Disetujui",
-						body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} telah disetujui.`,
-						triggeredByEvent: "PAYMENT_VERIFIED",
-						referenceId: existingPayment.id,
-					},
-				});
-			} else if (input.status === "REJECTED") {
-				const approvedSum = await tx.payment.aggregate({
-					_sum: { amount: true },
-					where: {
-						invoiceId: existingPayment.invoiceId,
-						verificationStatus: VerificationStatus.APPROVED,
-					},
-				});
-
-				const totalPaid = Number(approvedSum._sum.amount ?? 0);
-				const invoiceTotal = Number(existingPayment.invoice.totalAmount);
-
-				if (totalPaid < invoiceTotal) {
-					const pendingCount = await tx.payment.count({
-						where: {
-							invoiceId: existingPayment.invoiceId,
-							verificationStatus: VerificationStatus.PENDING,
-						},
-					});
-
-					const isOverdue =
-						new Date() > new Date(existingPayment.invoice.deadlinePayment);
-
-					const revertedStatus =
-						pendingCount > 0
-							? InvoiceStatus.AWAITING_VERIFICATION
-							: isOverdue
-								? InvoiceStatus.OVERDUE
-								: InvoiceStatus.UNPAID;
-
-					await tx.invoice.update({
-						where: { id: existingPayment.invoiceId },
-						data: { invoiceStatus: revertedStatus },
-					});
-				}
-
-				await tx.notification.create({
-					data: {
-						buyerId: existingPayment.buyerId,
-						channel: NotificationChannel.IN_APP,
-						type: NotificationType.PAYMENT_REJECTED,
-						title: "Pembayaran Ditolak",
-						body: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} ditolak. Alasan: ${input.rejectReason}`,
-						triggeredByEvent: "PAYMENT_REJECTED",
-						referenceId: existingPayment.id,
-					},
-				});
-			}
 		}
 	});
 
@@ -659,6 +656,8 @@ export async function createPayment(
 					role: "BUYER",
 					isOnboarded: true,
 					isActive: true,
+					approvalStatus: VerificationStatus.APPROVED,
+					approvedAt: new Date(),
 				},
 			});
 		}
@@ -707,6 +706,11 @@ export async function createPayment(
 			});
 
 			if (!invoice) {
+				const setting = await tx.setting.findUnique({
+					where: { id: "singleton" },
+					select: { deadlineBatchHours: true },
+				});
+				const deadlineHours = setting?.deadlineBatchHours ?? 24;
 				invoice = await tx.invoice.create({
 					data: {
 						buyerId: buyer.id,
@@ -722,9 +726,26 @@ export async function createPayment(
 						invoiceStatus: isApproved
 							? InvoiceStatus.PAID
 							: InvoiceStatus.AWAITING_VERIFICATION,
-						deadlinePayment: new Date(Date.now() + 24 * 60 * 60 * 1000),
+						deadlinePayment: new Date(
+							Date.now() + deadlineHours * 60 * 60 * 1000,
+						),
 					},
 				});
+
+				const existingOrder = await tx.order.findFirst({
+					where: { buyerId: buyer.id, batchId: batch.id },
+					select: { id: true },
+				});
+				if (!existingOrder) {
+					await tx.order.create({
+						data: {
+							buyerId: buyer.id,
+							batchId: batch.id,
+							itemQty: 1,
+							orderStatus: OrderStatus.CONFIRMED,
+						},
+					});
+				}
 			}
 		}
 
@@ -759,10 +780,20 @@ export async function createPayment(
 			});
 
 			const totalPaid = Number(approvedSum._sum.amount ?? 0);
-			if (totalPaid >= Number(invoice.totalAmount)) {
+			const penaltyPerDay = await getPenaltyPerDay(tx);
+			const applicablePenalty = calcPenalty(
+				invoice.deadlinePayment,
+				penaltyPerDay,
+				invoice.penaltyWaived,
+				input.paymentDate,
+			);
+			if (totalPaid >= Number(invoice.totalAmount) + applicablePenalty) {
 				await tx.invoice.update({
 					where: { id: invoice.id },
-					data: { invoiceStatus: InvoiceStatus.PAID },
+					data: {
+						invoiceStatus: InvoiceStatus.PAID,
+						penaltyAmount: applicablePenalty,
+					},
 				});
 			}
 
@@ -820,7 +851,15 @@ export async function lookupInvoice(buyerId: string, batchId: string) {
 		0,
 	);
 	const totalAmount = Number(invoice.totalAmount);
-	const penaltyAmount = Number(invoice.penaltyAmount);
+	const penaltyPerDay = await getPenaltyPerDay(prisma);
+	const penaltyAmount =
+		invoice.invoiceStatus === InvoiceStatus.PAID
+			? Number(invoice.penaltyAmount)
+			: calcPenalty(
+					invoice.deadlinePayment,
+					penaltyPerDay,
+					invoice.penaltyWaived,
+				);
 
 	return {
 		invoiceId: invoice.id,
@@ -866,6 +905,8 @@ export async function uploadPaymentProof(file?: Express.Multer.File) {
 			"File gambar tidak ditemukan dalam request (field 'file')",
 		);
 	}
+
+	validateImageMime(file);
 
 	const publicUrl = await uploadToR2({
 		fileBuffer: file.buffer,

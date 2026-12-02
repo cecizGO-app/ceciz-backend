@@ -1,23 +1,45 @@
-import { VerificationStatus } from "@/generated/prisma/enums";
+import type { Prisma } from "@/generated/prisma/client";
+import {
+	TaxInvoiceStatus,
+	VerificationStatus,
+} from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { uploadToR2 } from "@/lib/r2";
 import { validateImageMime } from "@/modules/buyer/payments/upload.middleware";
-import { calcPenalty } from "@/services/penalty.service";
+import { calcPenalty, toWibDay } from "@/services/penalty.service";
 import type {
 	GetTaxInvoicesQuery,
 	UploadTaxPaymentInput,
 } from "./tax.schema.js";
 
-const MAX_STORAGE_DAYS = 60;
+function resolveEffectiveTaxStatus(
+	status: TaxInvoiceStatus,
+	deadline: Date,
+	now: Date = new Date(),
+): TaxInvoiceStatus {
+	if (
+		status === TaxInvoiceStatus.RELEASED &&
+		deadline.getTime() < now.getTime()
+	) {
+		return TaxInvoiceStatus.OVERDUE;
+	}
+	return status;
+}
 
-async function getPenaltyPerDay(): Promise<number> {
+async function getTaxSettings(): Promise<{
+	penaltyPerDay: number;
+	maxStorageDays: number;
+}> {
 	const settings = await prisma.setting.findUnique({
 		where: { id: "singleton" },
 		select: { penaltyPerDay: true, maxStorageDays: true },
 	});
-	return Number(settings?.penaltyPerDay ?? 2000);
+	return {
+		penaltyPerDay: Number(settings?.penaltyPerDay ?? 2000),
+		maxStorageDays: settings?.maxStorageDays ?? 60,
+	};
 }
 
 export async function getTaxInvoices(
@@ -25,11 +47,33 @@ export async function getTaxInvoices(
 	query: GetTaxInvoicesQuery,
 ) {
 	const { skip, take } = getPaginationArgs(query);
+	const now = new Date();
 
-	const where = {
-		buyerId,
-		...(query.status && { status: query.status }),
-	};
+	const and: Prisma.TaxInvoiceWhereInput[] = [
+		{ buyerId },
+		{ status: { not: TaxInvoiceStatus.DRAFT } },
+	];
+
+	if (query.status === TaxInvoiceStatus.RELEASED) {
+		and.push({
+			status: TaxInvoiceStatus.RELEASED,
+			deadlinePayment: { gte: now },
+		});
+	} else if (query.status === TaxInvoiceStatus.OVERDUE) {
+		and.push({
+			OR: [
+				{ status: TaxInvoiceStatus.OVERDUE },
+				{
+					status: TaxInvoiceStatus.RELEASED,
+					deadlinePayment: { lt: now },
+				},
+			],
+		});
+	} else if (query.status) {
+		and.push({ status: query.status });
+	}
+
+	const where: Prisma.TaxInvoiceWhereInput = { AND: and };
 
 	const [taxInvoices, total] = await Promise.all([
 		prisma.taxInvoice.findMany({
@@ -46,21 +90,25 @@ export async function getTaxInvoices(
 				maxCheckoutDate: true,
 				status: true,
 				createdAt: true,
+				payments: {
+					where: { taxVerificationStatus: VerificationStatus.APPROVED },
+					select: { amount: true },
+				},
 			},
 		}),
 		prisma.taxInvoice.count({ where }),
 	]);
 
-	const penaltyPerDay = await getPenaltyPerDay();
-	const now = new Date();
+	const { penaltyPerDay, maxStorageDays } = await getTaxSettings();
 
 	const data = taxInvoices.map((inv) => {
-		const penaltyAmount = calcPenalty(
-			inv.deadlinePayment,
-			penaltyPerDay,
-			false,
-			now,
-		);
+		const isPaid = inv.status === TaxInvoiceStatus.PAID;
+		const penaltyAmount = isPaid
+			? 0
+			: calcPenalty(inv.deadlinePayment, penaltyPerDay, false, now);
+		const totalTax = Number(inv.taxInvoiceTotal);
+		const totalPaid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+		const amountDue = totalTax + penaltyAmount;
 		const daysSinceRelease = Math.floor(
 			(now.getTime() - inv.createdAt.getTime()) / (1000 * 60 * 60 * 24),
 		);
@@ -69,12 +117,15 @@ export async function getTaxInvoices(
 			id: inv.id,
 			release_name: inv.releaseName,
 			release_period: inv.releasePeriod,
-			tax_invoice_total: Number(inv.taxInvoiceTotal),
+			tax_invoice_total: totalTax,
 			deadline_payment: inv.deadlinePayment,
 			max_checkout_date: inv.maxCheckoutDate,
-			status: inv.status,
+			status: resolveEffectiveTaxStatus(inv.status, inv.deadlinePayment, now),
 			penalty_amount: penaltyAmount,
-			show_checkout_reminder: daysSinceRelease >= MAX_STORAGE_DAYS,
+			amount_due: amountDue,
+			total_paid: totalPaid,
+			remaining_amount: Math.max(amountDue - totalPaid, 0),
+			show_checkout_reminder: !isPaid && daysSinceRelease >= maxStorageDays,
 		};
 	});
 
@@ -83,7 +134,11 @@ export async function getTaxInvoices(
 
 export async function getTaxInvoiceById(buyerId: string, taxInvoiceId: string) {
 	const taxInvoice = await prisma.taxInvoice.findFirst({
-		where: { id: taxInvoiceId, buyerId },
+		where: {
+			id: taxInvoiceId,
+			buyerId,
+			status: { not: TaxInvoiceStatus.DRAFT },
+		},
 		include: {
 			payments: {
 				orderBy: { createdAt: "desc" },
@@ -91,7 +146,10 @@ export async function getTaxInvoiceById(buyerId: string, taxInvoiceId: string) {
 					id: true,
 					amount: true,
 					paymentMethod: true,
+					paymentDate: true,
+					taxPaymentProofUrl: true,
 					taxVerificationStatus: true,
+					rejectReason: true,
 					createdAt: true,
 				},
 			},
@@ -100,14 +158,18 @@ export async function getTaxInvoiceById(buyerId: string, taxInvoiceId: string) {
 
 	if (!taxInvoice) return null;
 
-	const penaltyPerDay = await getPenaltyPerDay();
+	const { penaltyPerDay, maxStorageDays } = await getTaxSettings();
 	const now = new Date();
-	const penaltyAmount = calcPenalty(
-		taxInvoice.deadlinePayment,
-		penaltyPerDay,
-		false,
-		now,
-	);
+	const isPaid = taxInvoice.status === TaxInvoiceStatus.PAID;
+	const penaltyAmount = isPaid
+		? 0
+		: calcPenalty(taxInvoice.deadlinePayment, penaltyPerDay, false, now);
+	const totalTax = Number(taxInvoice.taxInvoiceTotal);
+	const amountDue = totalTax + penaltyAmount;
+	const totalPaid = taxInvoice.payments
+		.filter((p) => p.taxVerificationStatus === VerificationStatus.APPROVED)
+		.reduce((s, p) => s + Number(p.amount), 0);
+	const latestPayment = taxInvoice.payments[0] ?? null;
 	const daysSinceRelease = Math.floor(
 		(now.getTime() - taxInvoice.createdAt.getTime()) / (1000 * 60 * 60 * 24),
 	);
@@ -116,14 +178,22 @@ export async function getTaxInvoiceById(buyerId: string, taxInvoiceId: string) {
 		id: taxInvoice.id,
 		release_name: taxInvoice.releaseName,
 		release_period: taxInvoice.releasePeriod,
-		tax_invoice_total: Number(taxInvoice.taxInvoiceTotal),
+		tax_invoice_total: totalTax,
 		breakdown_detail: taxInvoice.breakdownDetail,
 		deadline_payment: taxInvoice.deadlinePayment,
 		max_checkout_date: taxInvoice.maxCheckoutDate,
-		status: taxInvoice.status,
+		status: resolveEffectiveTaxStatus(
+			taxInvoice.status,
+			taxInvoice.deadlinePayment,
+			now,
+		),
 		penalty_amount: penaltyAmount,
-		amount_due: Number(taxInvoice.taxInvoiceTotal) + penaltyAmount,
-		show_checkout_reminder: daysSinceRelease >= MAX_STORAGE_DAYS,
+		amount_due: amountDue,
+		total_paid: totalPaid,
+		remaining_amount: Math.max(amountDue - totalPaid, 0),
+		latest_payment_status: latestPayment?.taxVerificationStatus ?? null,
+		reject_reason: latestPayment?.rejectReason ?? null,
+		show_checkout_reminder: !isPaid && daysSinceRelease >= maxStorageDays,
 		payments: taxInvoice.payments.map((p) => ({
 			...p,
 			amount: Number(p.amount),
@@ -138,7 +208,11 @@ export async function uploadTaxPayment(
 	input: UploadTaxPaymentInput,
 ) {
 	const taxInvoice = await prisma.taxInvoice.findFirst({
-		where: { id: taxInvoiceId, buyerId },
+		where: {
+			id: taxInvoiceId,
+			buyerId,
+			status: { not: TaxInvoiceStatus.DRAFT },
+		},
 		include: {
 			payments: {
 				where: {
@@ -146,12 +220,19 @@ export async function uploadTaxPayment(
 						in: [VerificationStatus.PENDING, VerificationStatus.APPROVED],
 					},
 				},
-				select: { id: true },
+				select: { id: true, taxVerificationStatus: true },
 			},
 		},
 	});
 
 	if (!taxInvoice) throw AppError.notFound("Tagihan tax tidak ditemukan");
+
+	if (taxInvoice.status === TaxInvoiceStatus.PAID) {
+		throw AppError.conflict(
+			"INVOICE_ALREADY_PAID",
+			"Tagihan tax ini sudah lunas.",
+		);
+	}
 
 	if (taxInvoice.payments.length > 0) {
 		throw AppError.conflict(
@@ -160,33 +241,63 @@ export async function uploadTaxPayment(
 		);
 	}
 
-	// Payment date cannot be in the future
-	if (input.payment_date > new Date()) {
-		throw AppError.badRequest("Tanggal pembayaran tidak boleh di masa depan");
+	// Payment date cannot be in the future (compare WIB calendar day)
+	if (toWibDay(input.payment_date) > toWibDay(new Date())) {
+		throw new AppError(
+			400,
+			"PAYMENT_DATE_FUTURE",
+			"Tanggal pembayaran tidak boleh di masa depan",
+		);
 	}
 
-	validateImageMime(file);
+	const ext = validateImageMime(file);
 
-	const ext = file.originalname.split(".").pop() ?? "jpg";
 	const key = `tax-payments/${buyerId}/${taxInvoiceId}/${Date.now()}.${ext}`;
 	const url = await uploadToR2(file.buffer, key, file.mimetype);
 
-	return prisma.taxPayment.create({
-		data: {
-			taxInvoiceId,
-			buyerId,
-			taxPaymentProofUrl: url,
-			amount: input.amount,
-			paymentMethod: input.payment_method as never,
-			paymentDate: input.payment_date,
-			taxVerificationStatus: VerificationStatus.PENDING,
-		},
+	const created = await prisma.$transaction(async (tx) => {
+		const activePayment = await tx.taxPayment.findFirst({
+			where: {
+				taxInvoiceId,
+				taxVerificationStatus: {
+					in: [VerificationStatus.PENDING, VerificationStatus.APPROVED],
+				},
+			},
+			select: { id: true },
+		});
+		if (activePayment) {
+			throw AppError.conflict(
+				"TAX_PAYMENT_ALREADY_PENDING",
+				"Sudah ada pembayaran tax yang menunggu verifikasi atau sudah disetujui.",
+			);
+		}
+
+		return tx.taxPayment.create({
+			data: {
+				taxInvoiceId,
+				buyerId,
+				taxPaymentProofUrl: url,
+				amount: input.amount,
+				paymentMethod: input.payment_method as never,
+				paymentDate: input.payment_date,
+				taxVerificationStatus: VerificationStatus.PENDING,
+			},
+		});
 	});
+
+	return {
+		...created,
+		amount: Number(created.amount),
+	};
 }
 
 export async function getTaxPayments(buyerId: string, taxInvoiceId: string) {
 	const taxInvoice = await prisma.taxInvoice.findFirst({
-		where: { id: taxInvoiceId, buyerId },
+		where: {
+			id: taxInvoiceId,
+			buyerId,
+			status: { not: TaxInvoiceStatus.DRAFT },
+		},
 		select: { id: true },
 	});
 	if (!taxInvoice) throw AppError.notFound("Tagihan tax tidak ditemukan");
@@ -200,6 +311,7 @@ export async function getTaxPayments(buyerId: string, taxInvoiceId: string) {
 			paymentMethod: true,
 			paymentDate: true,
 			taxVerificationStatus: true,
+			rejectReason: true,
 			taxPaymentProofUrl: true,
 			createdAt: true,
 		},

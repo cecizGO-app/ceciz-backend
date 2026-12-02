@@ -186,6 +186,10 @@ export async function getInvoiceStats() {
 					invoiceStatus: true,
 					deadlinePayment: true,
 					penaltyWaived: true,
+					payments: {
+						where: { verificationStatus: VerificationStatus.APPROVED },
+						select: { amount: true },
+					},
 				},
 			}),
 			prisma.payment.count({
@@ -205,8 +209,13 @@ export async function getInvoiceStats() {
 	let outstandingPenalty = 0;
 	let overdueCount = 0;
 	for (const inv of unpaidInvoices) {
-		outstandingAmount += Number(inv.totalAmount);
-		outstandingPenalty += computePenalty(inv, penaltyPerDay, now).penaltyAmount;
+		const paid = (inv.payments ?? []).reduce(
+			(s, p) => s + Number(p.amount),
+			0,
+		);
+		const penalty = computePenalty(inv, penaltyPerDay, now).penaltyAmount;
+		outstandingAmount += Math.max(Number(inv.totalAmount) - paid, 0);
+		outstandingPenalty += penalty;
 		if (
 			resolveEffectiveStatus(inv.invoiceStatus, inv.deadlinePayment, now) ===
 			InvoiceStatus.OVERDUE
@@ -271,7 +280,11 @@ async function buildBatchInvoiceDrafts(client: DbClient, batchId: string) {
 					invoiceStatus: true,
 					deadlinePayment: true,
 					payments: {
-						where: { verificationStatus: VerificationStatus.APPROVED },
+						where: {
+							verificationStatus: {
+								in: [VerificationStatus.APPROVED, VerificationStatus.PENDING],
+							},
+						},
 						select: { id: true },
 					},
 				},
@@ -321,6 +334,7 @@ async function buildBatchInvoiceDrafts(client: DbClient, batchId: string) {
 			action = "CREATE";
 		} else if (
 			existing.invoiceStatus === InvoiceStatus.PAID ||
+			existing.invoiceStatus === InvoiceStatus.AWAITING_VERIFICATION ||
 			existing.payments.length > 0
 		) {
 			action = "LOCKED";
@@ -472,12 +486,17 @@ export async function generateInvoices(input: GenerateInvoicesInput) {
 				// Sinkronkan Order buyer
 				const existingOrder = await tx.order.findFirst({
 					where: { batchId: batch.id, buyerId: draft.buyerId },
-					select: { id: true },
+					select: { id: true, orderStatus: true },
 				});
 				if (existingOrder) {
 					await tx.order.update({
 						where: { id: existingOrder.id },
-						data: { itemQty: draft.totalQty },
+						data: {
+							itemQty: draft.totalQty,
+							...(existingOrder.orderStatus === OrderStatus.CANCELLED && {
+								orderStatus: OrderStatus.CONFIRMED,
+							}),
+						},
 					});
 				} else {
 					await tx.order.create({

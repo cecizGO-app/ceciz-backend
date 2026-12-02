@@ -3,6 +3,7 @@ import { apiReference } from "@scalar/express-api-reference";
 import { toNodeHandler } from "better-auth/node";
 import cors from "cors";
 import express, { type Express } from "express";
+import helmet from "helmet";
 import { openApiSpec } from "@/docs/openapi";
 import { auth } from "@/lib/auth";
 import { errorHandler } from "@/middleware/errorHandler";
@@ -34,8 +35,17 @@ import { contentRouter } from "@/modules/content/content.routes";
 const app: Express = express();
 const port = process.env.PORT || 3005;
 
+app.set("trust proxy", 1);
+app.use(
+	helmet({
+		contentSecurityPolicy: false,
+		crossOriginResourcePolicy: { policy: "cross-origin" },
+	}),
+);
+
 const allowedOrigins = [
 	process.env.NODE_ENV !== "production" && "http://localhost:5173",
+	process.env.NODE_ENV !== "production" && "http://localhost:5174",
 	process.env.FRONTEND_ADMIN_URL,
 	process.env.FRONTEND_BUYER_URL,
 ]
@@ -71,7 +81,7 @@ if (process.env.ENABLE_DOCS !== "false") {
 
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 // Admin Routes
 app.use(adminBatchesRouter);
@@ -105,7 +115,11 @@ app.use(contentRouter);
 app.use(notFound);
 app.use(errorHandler);
 
-if (process.env.NODE_ENV !== "production" || !process.env.VERCEL) {
+if (
+	!process.env.VITEST &&
+	process.env.NODE_ENV !== "test" &&
+	(process.env.NODE_ENV !== "production" || !process.env.VERCEL)
+) {
 	app.listen(port, () => {
 		console.log(`Server listening on port ${port}`);
 		console.log(

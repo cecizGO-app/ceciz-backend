@@ -1,6 +1,7 @@
 import { fromNodeHeaders } from "better-auth/node";
 import type { NextFunction, Request, Response } from "express";
 import { auth } from "@/lib/auth";
+import { sendError } from "@/lib/response";
 
 export const requireAuth = async (
 	req: Request,
@@ -13,17 +14,27 @@ export const requireAuth = async (
 		});
 
 		if (!session) {
-			return res.status(401).json({
-				message: "Unauthorized: Silahkan login terlebih dahulu",
-			});
+			return sendError(
+				res,
+				401,
+				"UNAUTHORIZED",
+				"Unauthorized: Silahkan login terlebih dahulu",
+			);
+		}
+
+		if (session.user.isActive === false) {
+			return sendError(
+				res,
+				403,
+				"FORBIDDEN",
+				"Forbidden: Akun Anda telah dinonaktifkan",
+			);
 		}
 
 		req.user = session.user;
 		req.session = session.session;
 		next();
 	} catch {
-		return res.status(500).json({
-			message: "Internal Server Error",
-		});
+		return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Internal Server Error");
 	}
 };

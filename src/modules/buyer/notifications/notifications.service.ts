@@ -90,9 +90,9 @@ export async function markAsRead(buyerId: string, notifId: string) {
 }
 
 export async function markAllAsRead(buyerId: string) {
-	await prisma.notification.updateMany({
+	const result = await prisma.notification.updateMany({
 		where: { buyerId, isRead: false },
 		data: { isRead: true },
 	});
-	return { success: true };
+	return { success: true, updated: result.count };
 }

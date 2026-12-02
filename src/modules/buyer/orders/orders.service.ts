@@ -3,17 +3,37 @@ import {
 	InvoiceStatus,
 	NotificationChannel,
 	NotificationType,
+	OrderStatus,
+	VerificationStatus,
 } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import type { CreateOrderInput, GetOrdersQuery } from "./orders.schema.js";
 
-export async function createOrder(buyerId: string, input: CreateOrderInput) {
+export async function createOrder(buyerId: string, _input: CreateOrderInput) {
 	return prisma.$transaction(async (tx) => {
+		const buyer = await tx.user.findUnique({
+			where: { id: buyerId },
+			select: { isActive: true, approvalStatus: true },
+		});
+		if (!buyer?.isActive) {
+			throw AppError.forbidden("Akun buyer tidak aktif");
+		}
+		if (buyer.approvalStatus === VerificationStatus.REJECTED) {
+			throw AppError.forbidden(
+				"Akun Anda ditolak. Silakan perbarui ID LINE dan grup LINE pada profil untuk pengajuan ulang.",
+			);
+		}
+		if (buyer.approvalStatus !== VerificationStatus.APPROVED) {
+			throw AppError.forbidden(
+				"Akun Anda masih menunggu persetujuan admin. Lengkapi ID LINE dan grup LINE pada profil jika belum.",
+			);
+		}
+
 		// 1. Validate batch
 		const batch = await tx.batch.findUnique({
-			where: { id: input.batch_id },
+			where: { id: _input.batch_id },
 			include: {
 				items: {
 					where: { buyerId },
@@ -49,62 +69,74 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 			);
 		}
 
-		// 4. Calculate total amount
-		let totalAmount: number | null = null;
-		let invoiceStatus: InvoiceStatus = InvoiceStatus.UNPAID;
-
-		if (isJp) {
-			const hasPrice = buyerItems.some((i) => i.hargaJualPerBuyer !== null);
-			if (!hasPrice) {
-				invoiceStatus = InvoiceStatus.UNPAID; // will be treated as awaiting_price
-				totalAmount = null;
-			} else {
-				totalAmount = buyerItems.reduce(
-					(sum, item) => sum + Number(item.hargaJualPerBuyer ?? 0) * item.pcs,
-					0,
-				);
+		// 4. Calculate total amount and item detail consistently with Admin Invoices
+		let missingPrice = false;
+		const itemDetail = buyerItems.map((item) => {
+			const rawPrice = isJp
+				? (item.hargaJualPerBuyer ?? item.hargaPerBuyer)
+				: item.hargaPerBuyer;
+			if (rawPrice === null || rawPrice === undefined) {
+				missingPrice = true;
 			}
-		} else {
-			totalAmount = buyerItems.reduce(
-				(sum, item) => sum + Number(item.hargaPerBuyer ?? 0) * item.pcs,
-				0,
+			return {
+				item_name: item.description,
+				qty: item.pcs || 1,
+				harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
+			};
+		});
+
+		const totalPcs = itemDetail.reduce((sum, item) => sum + item.qty, 0);
+
+		if (!isJp && missingPrice) {
+			throw AppError.conflict(
+				"INVOICE_NOT_AVAILABLE",
+				"Harga item belum tersedia. Hubungi admin.",
 			);
 		}
 
-		// 5. Build itemDetail JSON
-		const itemDetail = buyerItems.map((item) => ({
-			item_name: item.description,
-			qty: item.pcs,
-			harga_per_buyer: isJp
-				? Number(item.hargaJualPerBuyer ?? 0)
-				: Number(item.hargaPerBuyer ?? 0),
-		}));
+		const totalAmount =
+			isJp && missingPrice
+				? null
+				: itemDetail.reduce(
+						(sum, item) => sum + item.harga_per_buyer * item.qty,
+						0,
+					);
 
-		// 6. Upsert order
+		// 5. Upsert order (authoritative qty from batch items)
 		const existingOrder = await tx.order.findFirst({
-			where: { batchId: input.batch_id, buyerId },
+			where: { batchId: _input.batch_id, buyerId },
 		});
 
 		const order = existingOrder
 			? await tx.order.update({
 					where: { id: existingOrder.id },
-					data: { itemQty: input.item_qty },
+					data: {
+						itemQty: totalPcs,
+						orderStatus:
+							existingOrder.orderStatus === OrderStatus.CANCELLED
+								? OrderStatus.PENDING
+								: existingOrder.orderStatus,
+					},
 				})
 			: await tx.order.create({
 					data: {
-						batchId: input.batch_id,
+						batchId: _input.batch_id,
 						buyerId,
-						itemQty: input.item_qty,
+						itemQty: totalPcs,
 					},
 				});
 
-		// 7. 1 invoice per buyer per batch: upsert
+		// 6. 1 invoice per buyer per batch: upsert
 		const existingInvoice = await tx.invoice.findFirst({
-			where: { batchId: input.batch_id, buyerId },
+			where: { batchId: _input.batch_id, buyerId },
 			include: {
 				payments: {
-					where: { verificationStatus: "APPROVED" },
-					select: { id: true },
+					where: {
+						verificationStatus: {
+							in: [VerificationStatus.APPROVED, VerificationStatus.PENDING],
+						},
+					},
+					select: { id: true, verificationStatus: true },
 				},
 			},
 		});
@@ -113,11 +145,31 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 			Date.now() + deadlineHours * 60 * 60 * 1000,
 		);
 
-		if (existingInvoice && existingInvoice.payments.length > 0) {
-			throw AppError.conflict(
-				"INVOICE_ALREADY_PAID",
-				"Pembayaran invoice sudah disetujui. Tidak dapat mengubah order.",
+		if (existingInvoice) {
+			const hasApproved = existingInvoice.payments.some(
+				(p) => p.verificationStatus === VerificationStatus.APPROVED,
 			);
+			if (
+				existingInvoice.invoiceStatus === InvoiceStatus.PAID ||
+				hasApproved
+			) {
+				throw AppError.conflict(
+					"INVOICE_ALREADY_PAID",
+					"Pembayaran invoice sudah disetujui. Tidak dapat mengubah order.",
+				);
+			}
+			const hasPending = existingInvoice.payments.some(
+				(p) => p.verificationStatus === VerificationStatus.PENDING,
+			);
+			if (
+				existingInvoice.invoiceStatus === InvoiceStatus.AWAITING_VERIFICATION ||
+				hasPending
+			) {
+				throw AppError.conflict(
+					"PAYMENT_ALREADY_PENDING",
+					"Pembayaran invoice sedang menunggu verifikasi. Tidak dapat mengubah order.",
+				);
+			}
 		}
 
 		const invoice = existingInvoice
@@ -126,22 +178,21 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 					data: {
 						itemDetail,
 						...(totalAmount !== null && { totalAmount }),
-						invoiceStatus,
 					},
 				})
 			: await tx.invoice.create({
 					data: {
 						buyerId,
-						batchId: input.batch_id,
+						batchId: _input.batch_id,
 						totalAmount: totalAmount ?? 0,
 						itemDetail,
-						invoiceStatus,
+						invoiceStatus: InvoiceStatus.UNPAID,
 						deadlinePayment,
 					},
 				});
 
-		// Notify if not awaiting price
-		if (!(isJp && totalAmount === null)) {
+		// Notify only when a brand-new invoice with confirmed price is created
+		if (!existingInvoice && !(isJp && totalAmount === null)) {
 			await tx.notification.create({
 				data: {
 					buyerId,
@@ -155,7 +206,13 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 			});
 		}
 
-		return { order, invoice };
+		return {
+			order,
+			invoice: {
+				...invoice,
+				totalAmount: Number(invoice.totalAmount),
+			},
+		};
 	});
 }
 
@@ -183,21 +240,18 @@ export async function getOrders(buyerId: string, query: GetOrdersQuery) {
 						status: true,
 					},
 				},
-				invoices: false,
 			},
 		}),
 		prisma.order.count({ where }),
 	]);
 
-	// Attach related invoice summary
-	const orderIds = orders.map((o) => o.batchId);
-
 	if (orders.length === 0) {
 		return { data: [], meta: buildMeta(total, query.page, query.limit) };
 	}
 
+	const batchIds = orders.map((o) => o.batchId);
 	const invoices = await prisma.invoice.findMany({
-		where: { buyerId, batchId: { in: orderIds } },
+		where: { buyerId, batchId: { in: batchIds } },
 		select: {
 			id: true,
 			batchId: true,
@@ -207,8 +261,25 @@ export async function getOrders(buyerId: string, query: GetOrdersQuery) {
 		},
 	});
 
+	const now = new Date();
 	const invoiceByBatch = Object.fromEntries(
-		invoices.map((inv) => [inv.batchId, inv]),
+		invoices.map((inv) => {
+			const effectiveStatus =
+				inv.invoiceStatus === InvoiceStatus.UNPAID &&
+				inv.deadlinePayment.getTime() < now.getTime()
+					? InvoiceStatus.OVERDUE
+					: inv.invoiceStatus;
+			return [
+				inv.batchId,
+				{
+					id: inv.id,
+					batchId: inv.batchId,
+					total_amount: Number(inv.totalAmount),
+					invoiceStatus: effectiveStatus,
+					deadlinePayment: inv.deadlinePayment,
+				},
+			];
+		}),
 	);
 
 	const data = orders.map((order) => ({
@@ -254,6 +325,14 @@ export async function getOrderById(buyerId: string, orderId: string) {
 		},
 	});
 
+	const now = new Date();
+	const effectiveStatus =
+		invoice &&
+		invoice.invoiceStatus === InvoiceStatus.UNPAID &&
+		invoice.deadlinePayment.getTime() < now.getTime()
+			? InvoiceStatus.OVERDUE
+			: invoice?.invoiceStatus;
+
 	return {
 		id: order.id,
 		batch: order.batch,
@@ -262,7 +341,10 @@ export async function getOrderById(buyerId: string, orderId: string) {
 		created_at: order.createdAt,
 		invoice_summary: invoice
 			? {
-					...invoice,
+					id: invoice.id,
+					invoiceStatus: effectiveStatus,
+					deadlinePayment: invoice.deadlinePayment,
+					itemDetail: invoice.itemDetail,
 					total_amount: Number(invoice.totalAmount),
 				}
 			: null,

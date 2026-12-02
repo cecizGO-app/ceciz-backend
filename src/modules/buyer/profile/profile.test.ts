@@ -114,6 +114,12 @@ describe("PATCH /api/v1/buyer/me", () => {
 
 	it("returns 200 and updates profile", async () => {
 		mockSession();
+		vi.mocked(prisma.user.findUnique).mockResolvedValue({
+			...mockBuyer,
+			approvalStatus: "APPROVED",
+			approvalSubmittedAt: new Date("2024-01-01"),
+			lineGroup: "GO_1",
+		} as never);
 		const updated = { ...mockBuyer, name: "New Name", contact: "089999999" };
 		vi.mocked(prisma.user.update).mockResolvedValue(updated as never);
 

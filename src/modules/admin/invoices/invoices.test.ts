@@ -186,6 +186,28 @@ describe("getInvoicePreview", () => {
 		expect(result.buyers[0]?.action).toBe("SKIP_MISSING_PRICE");
 	});
 
+	it("locks invoices that are AWAITING_VERIFICATION or have pending payment", async () => {
+		vi.mocked(prisma.batch.findUnique).mockResolvedValue(
+			mockBatch({
+				items: [mockBatch().items[2]],
+				invoices: [
+					{
+						id: "inv-b",
+						buyerId: "buyer-b",
+						totalAmount: "40000",
+						itemDetail: [],
+						invoiceStatus: InvoiceStatus.AWAITING_VERIFICATION,
+						deadlinePayment: new Date(),
+						payments: [{ id: "pay-pending" }],
+					},
+				],
+			}) as never,
+		);
+
+		const result = await getInvoicePreview("batch-1");
+		expect(result.buyers[0]?.action).toBe("LOCKED");
+	});
+
 	it("throws BATCH_NOT_FOUND when batch missing", async () => {
 		vi.mocked(prisma.batch.findUnique).mockResolvedValue(null);
 		await expect(getInvoicePreview("x")).rejects.toMatchObject({

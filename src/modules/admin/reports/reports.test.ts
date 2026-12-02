@@ -23,6 +23,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const { prisma } = await import("@/lib/prisma");
+const { createProfitPeriodSchema } = await import("./reports.schema.js");
 const {
 	getProfitReport,
 	createProfitPeriod,
@@ -282,5 +283,38 @@ describe("getPaymentSummaryReport", () => {
 		expect(summary.total.count).toBe(2);
 		expect(summary.methods[0]?.paymentMethod).toBe(PaymentMethod.BCA);
 		expect(summary.methods[0]?.sharePercent).toBe(60);
+
+		await getPaymentSummaryReport({ period: "2026-09" });
+		expect(prisma.payment.findMany).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					paymentDate: {
+						gte: new Date("2026-09-01T00:00:00.000Z"),
+						lt: new Date("2026-10-01T00:00:00.000Z"),
+					},
+				}),
+			}),
+		);
+	});
+
+	it("rejects profit period when split percentages exceed 100 or endDate < startDate", () => {
+		const badSplit = createProfitPeriodSchema.safeParse({
+			periodName: "Test",
+			startDate: "2026-09-01",
+			endDate: "2026-09-30",
+			batchIds: ["b-1"],
+			adminAPercent: 80,
+			adminBPercent: 30,
+			goSavingsPercent: 0,
+		});
+		expect(badSplit.success).toBe(false);
+
+		const badDates = createProfitPeriodSchema.safeParse({
+			periodName: "Test",
+			startDate: "2026-09-30",
+			endDate: "2026-09-01",
+			batchIds: ["b-1"],
+		});
+		expect(badDates.success).toBe(false);
 	});
 });

@@ -19,6 +19,14 @@ export function errorHandler(
 	}
 
 	if (err instanceof MulterError) {
+		if (err.code === "LIMIT_FILE_SIZE") {
+			return sendError(
+				res,
+				413,
+				"UPLOAD_TOO_LARGE",
+				"Ukuran file melebihi batas maksimal yang diizinkan",
+			);
+		}
 		return sendError(res, 400, "VALIDATION_ERROR", err.message);
 	}
 

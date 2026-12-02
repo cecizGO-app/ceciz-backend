@@ -21,7 +21,7 @@ export async function handleCreateStaffAccount(req: Request, res: Response) {
 export async function handleUpdateStaffAccount(req: Request, res: Response) {
 	const id = req.params.id as string;
 	const input = req.body as UpdateStaffInput;
-	const result = await rolesService.updateStaffAccount(id, input);
+	const result = await rolesService.updateStaffAccount(id, input, req.user?.id);
 	return sendSuccess(res, result);
 }
 

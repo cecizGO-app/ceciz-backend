@@ -168,6 +168,33 @@ describe("Admin Tax Service", () => {
 			expect(row.hasPaymentProof).toBe(true);
 			expect(row.pendingPaymentsCount).toBe(1);
 		});
+
+		it("filters tax invoices by country code via coveredBatchIds batch lookup", async () => {
+			vi.mocked(prisma.batch.findMany).mockResolvedValueOnce([
+				{ id: "batch-ch-15" },
+			] as never);
+			vi.mocked(prisma.taxInvoice.findMany).mockResolvedValueOnce([]);
+			vi.mocked(prisma.taxInvoice.count).mockResolvedValueOnce(0);
+
+			const result = await getTaxInvoices({
+				country: "CH",
+				page: 1,
+				limit: 20,
+			});
+
+			expect(prisma.batch.findMany).toHaveBeenCalledWith({
+				where: { countryCode: "CH" },
+				select: { id: true },
+			});
+			expect(prisma.taxInvoice.findMany).toHaveBeenCalledWith(
+				expect.objectContaining({
+					where: {
+						AND: [{ coveredBatchIds: { hasSome: ["batch-ch-15"] } }],
+					},
+				}),
+			);
+			expect(result.data).toEqual([]);
+		});
 	});
 
 	describe("getTaxInvoiceById", () => {
@@ -321,6 +348,44 @@ describe("Admin Tax Service", () => {
 			expect(prisma.taxInvoice.create).toHaveBeenCalledTimes(1);
 			expect(prisma.notification.create).toHaveBeenCalledTimes(1);
 		});
+
+		it("prevents duplicate tax invoice release for already-taxed buyer and batch", async () => {
+			vi.mocked(prisma.setting.findUnique).mockResolvedValue({
+				id: "singleton",
+				deadlineTaxHours: 72,
+				maxStorageDays: 60,
+			} as never);
+			vi.mocked(prisma.batch.findMany).mockResolvedValue([
+				{ id: "batch-1", countryCode: "CH", batchNumber: 25 },
+			] as never);
+			vi.mocked(prisma.taxInvoice.findMany).mockResolvedValue([
+				{
+					buyerId: "buyer-1",
+					coveredBatchIds: ["batch-1"],
+					breakdownDetail: [{ itemId: "item-1" }],
+				},
+			] as never);
+
+			await expect(
+				releaseTaxInvoices({
+					releaseName: "TAGIHAN TAX 24",
+					releasePeriod: "September 2026",
+					items: [
+						{
+							itemId: "item-1",
+							buyerId: "buyer-1",
+							batchId: "batch-1",
+							item: "IVE Switch Photocard (3 pcs)",
+							pcs: 3,
+							category: "PC",
+							rateAcuan: 7000,
+							rateLabel: "Rp 7.000 / pcs",
+							subtotal: 21000,
+						},
+					],
+				}),
+			).rejects.toMatchObject({ code: "CONFLICT" });
+		});
 	});
 
 	describe("verifyTaxPayment", () => {
@@ -386,6 +451,28 @@ describe("Admin Tax Service", () => {
 			expect(result.taxVerificationStatus).toBe(VerificationStatus.REJECTED);
 			expect(result.rejectReason).toBe("Nominal tidak sesuai");
 			expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+		});
+
+		it("skips duplicate update and notification when tax payment status is unchanged", async () => {
+			vi.mocked(prisma.taxPayment.findUnique).mockResolvedValue({
+				id: "pay-1",
+				taxInvoiceId: "tax-inv-1",
+				buyerId: "buyer-1",
+				amount: "100000",
+				taxVerificationStatus: VerificationStatus.APPROVED,
+				rejectReason: null,
+				verifiedAt: new Date(),
+				taxInvoice: {
+					id: "tax-inv-1",
+					releaseName: "TAGIHAN TAX 24",
+					taxInvoiceTotal: "100000",
+				},
+			} as never);
+
+			const result = await verifyTaxPayment("pay-1", { status: "APPROVED" });
+			expect(result.taxVerificationStatus).toBe(VerificationStatus.APPROVED);
+			expect(prisma.taxPayment.update).not.toHaveBeenCalled();
+			expect(prisma.notification.create).not.toHaveBeenCalled();
 		});
 	});
 

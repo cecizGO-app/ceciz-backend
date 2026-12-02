@@ -143,7 +143,11 @@ export async function createStaffAccount(input: CreateStaffInput) {
 	return formatStaffUser(created);
 }
 
-export async function updateStaffAccount(id: string, input: UpdateStaffInput) {
+export async function updateStaffAccount(
+	id: string,
+	input: UpdateStaffInput,
+	currentUserId?: string,
+) {
 	const existing = await prisma.user.findUnique({
 		where: { id },
 		select: { id: true, role: true },
@@ -151,6 +155,15 @@ export async function updateStaffAccount(id: string, input: UpdateStaffInput) {
 
 	if (!existing || existing.role === Role.BUYER) {
 		throw AppError.notFound("Akun staff tidak ditemukan");
+	}
+
+	if (id === currentUserId) {
+		if (input.isActive === false) {
+			throw AppError.badRequest("Tidak dapat menonaktifkan akun sendiri");
+		}
+		if (input.role && input.role !== existing.role) {
+			throw AppError.badRequest("Tidak dapat mengubah role akun sendiri");
+		}
 	}
 
 	const updated = await prisma.user.update({

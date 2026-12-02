@@ -112,6 +112,22 @@ describe("Staff Accounts", () => {
 		});
 		expect(updated.isActive).toBe(false);
 
+		vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+			id: "owner-1",
+			role: Role.OWNER,
+		} as never);
+		await expect(
+			updateStaffAccount("owner-1", { isActive: false }, "owner-1"),
+		).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+		vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+			id: "owner-1",
+			role: Role.OWNER,
+		} as never);
+		await expect(
+			updateStaffAccount("owner-1", { role: Role.STAFF }, "owner-1"),
+		).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
 		await expect(deleteStaffAccount("u-1", "u-1")).rejects.toMatchObject({
 			code: "VALIDATION_ERROR",
 		});

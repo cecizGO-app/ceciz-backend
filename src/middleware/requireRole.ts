@@ -1,21 +1,28 @@
 /// <reference path="../types/express.d.ts" />
 import type { NextFunction, Request, Response } from "express";
 import type { Role } from "@/generated/prisma/enums";
+import { sendError } from "@/lib/response";
 
 export const requireRole = (allowedRoles: Role[]) => {
 	return (req: Request, res: Response, next: NextFunction) => {
 		const user = req.user;
 
 		if (!user) {
-			return res.status(401).json({
-				message: "Unauthorized : Silahkan login terlebih dahulu",
-			});
+			return sendError(
+				res,
+				401,
+				"UNAUTHORIZED",
+				"Unauthorized: Silahkan login terlebih dahulu",
+			);
 		}
 
 		if (!allowedRoles.includes(user.role)) {
-			return res.status(403).json({
-				message: "Forbidden: Anda tidak punya akses ke sumber daya ini",
-			});
+			return sendError(
+				res,
+				403,
+				"FORBIDDEN",
+				"Forbidden: Anda tidak punya akses ke sumber daya ini",
+			);
 		}
 
 		next();
