@@ -1,5 +1,51 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	BatchStatus,
+	CountryCode,
+	InvoiceStatus,
+	OrderStatus,
+	VerificationStatus,
+} from "@/generated/prisma/enums";
 import { createBatchSchema, updateBatchSchema } from "./batches.schema.js";
+
+vi.mock("@/lib/prisma", () => ({
+	prisma: {
+		batch: {
+			findUnique: vi.fn(),
+			create: vi.fn(),
+			update: vi.fn(),
+		},
+		batchItem: {
+			deleteMany: vi.fn(),
+			createMany: vi.fn(),
+		},
+		order: {
+			findFirst: vi.fn(),
+			findMany: vi.fn(),
+			create: vi.fn(),
+			update: vi.fn(),
+		},
+		invoice: {
+			findFirst: vi.fn(),
+			update: vi.fn(),
+			delete: vi.fn(),
+		},
+		user: {
+			findUnique: vi.fn(),
+			create: vi.fn(),
+		},
+		tracking: {
+			upsert: vi.fn(),
+		},
+		setting: {
+			findUnique: vi.fn(),
+		},
+		$transaction: vi.fn((callback) => callback(prisma)),
+	},
+}));
+
+const { prisma } = await import("@/lib/prisma");
+const { updateBatch } = await import("./batches.service.js");
 
 describe("batches.schema validation", () => {
 	it("allows hargaAsli = 0 when admin adds empty rows or uses bulk Total PC selector", () => {
@@ -71,5 +117,96 @@ describe("batches.schema validation", () => {
 			],
 		});
 		expect(parsed.success).toBe(false);
+	});
+});
+
+describe("batches.service Buyer–Admin sync", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("auto-approves admin-created buyers, updates unlocked unpaid invoices, and cancels removed buyers", async () => {
+		vi.mocked(prisma.batch.findUnique).mockResolvedValue({
+			id: "batch-1",
+			countryCode: CountryCode.CH,
+			batchNumber: 5,
+			batchDate: new Date("2026-11-24"),
+			title: "CH Batch 5",
+			status: BatchStatus.OPEN,
+			rateHarian: "2250",
+			shippingFee: "0",
+			feeWh: "0",
+			feeProxy: "0",
+			feeGo: "0",
+			feeRekap: "4000",
+			feeNyelem: "2000",
+			items: [],
+			tracking: null,
+		} as never);
+		vi.mocked(prisma.setting.findUnique).mockResolvedValue({
+			dailyRate: { CH: 2250 },
+			feeRekapTiers: [{ min_pcs: 1, max_pcs: 10, fee: 4000 }],
+		} as never);
+		vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+		vi.mocked(prisma.batch.update).mockResolvedValue({
+			id: "batch-1",
+			countryCode: CountryCode.CH,
+			batchNumber: 5,
+			title: "CH Batch 5",
+			items: [],
+			tracking: null,
+			adminNyelem: null,
+		} as never);
+		vi.mocked(prisma.order.findFirst).mockResolvedValue(null);
+		vi.mocked(prisma.invoice.findFirst)
+			.mockResolvedValueOnce({
+				id: "inv-existing",
+				invoiceStatus: InvoiceStatus.UNPAID,
+				payments: [],
+			} as never)
+			.mockResolvedValueOnce({
+				id: "inv-removed",
+				invoiceStatus: InvoiceStatus.UNPAID,
+				payments: [],
+			} as never);
+		vi.mocked(prisma.order.findMany).mockResolvedValue([
+			{ id: "ord-removed", buyerId: "buyer-old" },
+		] as never);
+
+		await updateBatch("batch-1", {
+			items: [
+				{
+					buyerId: "buyer-new",
+					buyerName: "Buyer Baru",
+					description: "PC Baru",
+					hargaAsli: 10,
+					pcs: 1,
+				},
+			],
+		});
+
+		expect(prisma.user.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					id: "buyer-new",
+					approvalStatus: VerificationStatus.APPROVED,
+				}),
+			}),
+		);
+		expect(prisma.invoice.update).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { id: "inv-existing" },
+				data: expect.objectContaining({
+					totalAmount: expect.any(Number),
+				}),
+			}),
+		);
+		expect(prisma.order.update).toHaveBeenCalledWith({
+			where: { id: "ord-removed" },
+			data: { orderStatus: OrderStatus.CANCELLED },
+		});
+		expect(prisma.invoice.delete).toHaveBeenCalledWith({
+			where: { id: "inv-removed" },
+		});
 	});
 });

@@ -25,14 +25,13 @@ export async function getBuyerBatches(query: GetBuyerBatchesQuery) {
 				title: true,
 				description: true,
 				status: true,
-				// We expose items aggregate for JP price detection
+				// We expose items for JP price detection
 				items: {
 					select: {
 						hargaPerBuyer: true,
 						hargaJualPerBuyer: true,
 						pcs: true,
 					},
-					take: 1,
 				},
 			},
 		}),
@@ -40,10 +39,14 @@ export async function getBuyerBatches(query: GetBuyerBatchesQuery) {
 	]);
 
 	const data = batches.map((batch) => {
-		const firstItem = batch.items[0];
 		const isJp = batch.countryCode === CountryCode.JP;
-		const priceStatus =
-			isJp && !firstItem?.hargaJualPerBuyer ? "PENDING" : "AVAILABLE";
+		const hasItems = batch.items.length > 0;
+		const hasAllJpPrices =
+			hasItems &&
+			batch.items.every(
+				(i) => i.hargaJualPerBuyer !== null || i.hargaPerBuyer !== null,
+			);
+		const priceStatus = isJp && !hasAllJpPrices ? "PENDING" : "AVAILABLE";
 
 		return {
 			id: batch.id,
@@ -64,7 +67,7 @@ export async function getBuyerBatches(query: GetBuyerBatchesQuery) {
 	return { data, meta: buildMeta(total, query.page, query.limit) };
 }
 
-export async function getBuyerBatchById(id: string) {
+export async function getBuyerBatchById(id: string, buyerId?: string) {
 	const batch = await prisma.batch.findUnique({
 		where: { id },
 		select: {
@@ -78,6 +81,7 @@ export async function getBuyerBatchById(id: string) {
 			items: {
 				select: {
 					id: true,
+					buyerId: true,
 					description: true,
 					pcs: true,
 					hargaPerBuyer: true,
@@ -97,7 +101,11 @@ export async function getBuyerBatchById(id: string) {
 	if (!batch) return null;
 
 	const isJp = batch.countryCode === CountryCode.JP;
-	const hasJpPrice = batch.items.some((i) => i.hargaJualPerBuyer !== null);
+	const hasJpPrice =
+		batch.items.length > 0 &&
+		batch.items.every(
+			(i) => i.hargaJualPerBuyer !== null || i.hargaPerBuyer !== null,
+		);
 	const priceStatus = isJp && !hasJpPrice ? "PENDING" : "AVAILABLE";
 
 	return {
@@ -111,16 +119,20 @@ export async function getBuyerBatchById(id: string) {
 		can_order: batch.status === "OPEN",
 		price_status: priceStatus,
 		...(priceStatus === "PENDING" && { price_label: "Harga belum tersedia" }),
-		item_detail: batch.items.map((item) => ({
-			id: item.id,
-			description: item.description,
-			pcs: item.pcs,
-			harga_per_buyer: item.hargaPerBuyer ? Number(item.hargaPerBuyer) : null,
-			harga_jual_per_buyer: item.hargaJualPerBuyer
-				? Number(item.hargaJualPerBuyer)
-				: null,
-			buyer_name: item.buyerName,
-		})),
+		item_detail: batch.items.map((item) => {
+			const isMine = buyerId ? item.buyerId === buyerId : false;
+			return {
+				id: item.id,
+				description: item.description,
+				pcs: item.pcs,
+				harga_per_buyer: item.hargaPerBuyer ? Number(item.hargaPerBuyer) : null,
+				harga_jual_per_buyer: item.hargaJualPerBuyer
+					? Number(item.hargaJualPerBuyer)
+					: null,
+				is_mine: isMine,
+				buyer_name: isMine ? item.buyerName : null,
+			};
+		}),
 		tracking: batch.tracking
 			? {
 					status: batch.tracking.trackingStatus,

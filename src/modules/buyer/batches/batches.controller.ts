@@ -9,8 +9,9 @@ export async function handleGetBuyerBatches(req: Request, res: Response) {
 }
 
 export async function handleGetBuyerBatchById(req: Request, res: Response) {
+	const buyerId = req.user!.id;
 	const id = req.params.id as string;
-	const batch = await getBuyerBatchById(id);
+	const batch = await getBuyerBatchById(id, buyerId);
 	if (!batch) throw AppError.notFound("Batch tidak ditemukan");
 	return sendSuccess(res, batch);
 }

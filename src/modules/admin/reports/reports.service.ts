@@ -96,12 +96,23 @@ function formatAdminFeePeriod(row: {
 // ==========================================
 
 export async function getProfitReport(query: GetProfitReportQuery) {
+	const searchOr: Prisma.BatchWhereInput[] = [];
+	if (query.search) {
+		const trimmed = query.search.trim();
+		searchOr.push({ title: { contains: trimmed, mode: "insensitive" } });
+		const match = trimmed.match(/^(CH|KR|TH|JP|INA)-?(\d+)$/i);
+		if (match?.[1] && match[2]) {
+			searchOr.push({
+				countryCode: match[1].toUpperCase() as CountryCode,
+				batchNumber: Number(match[2]),
+			});
+		}
+	}
+
 	const batchWhere: Prisma.BatchWhereInput = {
 		...(query.country && { countryCode: query.country as CountryCode }),
 		...(query.batchId && { id: query.batchId }),
-		...(query.search && {
-			OR: [{ title: { contains: query.search, mode: "insensitive" } }],
-		}),
+		...(searchOr.length > 0 && { OR: searchOr }),
 	};
 
 	const periodWhere: Prisma.ProfitPeriodWhereInput = {
@@ -373,9 +384,25 @@ export async function deleteAdminFeePeriod(id: string) {
 // ==========================================
 
 export async function getPaymentSummaryReport(query: GetPaymentSummaryQuery) {
+	let dateRange: { gte: Date; lt: Date } | undefined;
+	if (query.period) {
+		const ymMatch = query.period.trim().match(/^(\d{4})-(\d{2})$/);
+		if (ymMatch) {
+			const year = Number(ymMatch[1]);
+			const month = Number(ymMatch[2]) - 1;
+			dateRange = {
+				gte: new Date(Date.UTC(year, month, 1)),
+				lt: new Date(Date.UTC(year, month + 1, 1)),
+			};
+		}
+	}
+
 	const [batchPayments, taxPayments] = await Promise.all([
 		prisma.payment.findMany({
-			where: { verificationStatus: VerificationStatus.APPROVED },
+			where: {
+				verificationStatus: VerificationStatus.APPROVED,
+				...(dateRange && { paymentDate: dateRange }),
+			},
 			select: {
 				paymentMethod: true,
 				amount: true,
@@ -384,7 +411,12 @@ export async function getPaymentSummaryReport(query: GetPaymentSummaryQuery) {
 			},
 		}),
 		prisma.taxPayment.findMany({
-			where: { taxVerificationStatus: VerificationStatus.APPROVED },
+			where: {
+				taxVerificationStatus: VerificationStatus.APPROVED,
+				...(dateRange && {
+					OR: [{ paymentDate: dateRange }, { paymentDate: null, createdAt: dateRange }],
+				}),
+			},
 			select: {
 				paymentMethod: true,
 				amount: true,

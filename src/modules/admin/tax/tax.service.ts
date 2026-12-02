@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
+	CountryCode,
 	NotificationChannel,
 	NotificationType,
 	TaxInvoiceStatus,
@@ -9,6 +10,7 @@ import {
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { calcPenalty } from "@/services/penalty.service";
 import type {
 	BulkVerifyTaxPaymentInput,
 	GetTaxInvoicesAdminQuery,
@@ -72,7 +74,7 @@ export async function getTaxStats() {
 		}),
 		prisma.taxInvoice.findMany({
 			where: {
-				status: { not: TaxInvoiceStatus.PAID },
+				status: { in: [TaxInvoiceStatus.RELEASED, TaxInvoiceStatus.OVERDUE] },
 			},
 			select: { taxInvoiceTotal: true },
 		}),
@@ -82,7 +84,7 @@ export async function getTaxStats() {
 		prisma.taxPayment.aggregate({
 			where: {
 				taxVerificationStatus: VerificationStatus.APPROVED,
-				createdAt: { gte: startOfMonth },
+				verifiedAt: { gte: startOfMonth },
 			},
 			_sum: { amount: true },
 		}),
@@ -122,8 +124,26 @@ export async function getTaxInvoices(query: GetTaxInvoicesAdminQuery) {
 	}
 
 	if (query.country) {
+		const countryUpper = query.country.toUpperCase() as CountryCode;
+		if (!Object.values(CountryCode).includes(countryUpper)) {
+			return {
+				data: [],
+				meta: buildMeta(0, query.page ?? 1, query.limit ?? 20),
+			};
+		}
+		const countryBatches = await prisma.batch.findMany({
+			where: { countryCode: countryUpper },
+			select: { id: true },
+		});
+		const batchIds = countryBatches.map((b) => b.id);
+		if (batchIds.length === 0) {
+			return {
+				data: [],
+				meta: buildMeta(0, query.page ?? 1, query.limit ?? 20),
+			};
+		}
 		andConditions.push({
-			coveredBatchIds: { hasSome: [query.country] },
+			coveredBatchIds: { hasSome: batchIds },
 		});
 	}
 
@@ -157,7 +177,8 @@ export async function getTaxInvoices(query: GetTaxInvoicesAdminQuery) {
 			});
 		} else if (query.status === "UNPAID") {
 			andConditions.push({
-				status: { in: [TaxInvoiceStatus.RELEASED, TaxInvoiceStatus.DRAFT] },
+				status: TaxInvoiceStatus.RELEASED,
+				deadlinePayment: { gte: new Date() },
 				payments: {
 					none: { taxVerificationStatus: VerificationStatus.PENDING },
 				},
@@ -352,6 +373,18 @@ export async function getTaxInvoiceById(id: string) {
 			: []
 	) as BreakdownItem[];
 
+	const setting = await prisma.setting.findUnique({
+		where: { id: "singleton" },
+		select: { penaltyPerDay: true },
+	});
+	const penaltyPerDay = Number(setting?.penaltyPerDay ?? 2000);
+	const runningPenalty =
+		taxInvoice.status === TaxInvoiceStatus.PAID
+			? Number(taxInvoice.penaltyAmount)
+			: taxInvoice.deadlinePayment
+				? calcPenalty(taxInvoice.deadlinePayment, penaltyPerDay, false)
+				: Number(taxInvoice.penaltyAmount);
+
 	return {
 		id: taxInvoice.id,
 		invoiceNumber: formatInvoiceNumber(taxInvoice.id),
@@ -364,7 +397,7 @@ export async function getTaxInvoiceById(id: string) {
 		coveredBatchIds: taxInvoice.coveredBatchIds,
 		breakdownDetail: breakdown,
 		totalTax: Number(taxInvoice.taxInvoiceTotal),
-		penaltyAmount: Number(taxInvoice.penaltyAmount),
+		penaltyAmount: runningPenalty,
 		deadlinePayment: taxInvoice.deadlinePayment,
 		maxCheckoutDate: taxInvoice.maxCheckoutDate,
 		status: taxInvoice.status,
@@ -577,6 +610,40 @@ export async function releaseTaxInvoices(input: ReleaseTaxInput) {
 
 	let totalNominalTax = 0;
 	const createdInvoices = await prisma.$transaction(async (tx) => {
+		const existingTaxInvoices =
+			(await tx.taxInvoice.findMany({
+				select: {
+					buyerId: true,
+					coveredBatchIds: true,
+					breakdownDetail: true,
+				},
+			})) ?? [];
+
+		const taxedItemIds = new Set<string>();
+		const buyerTaxedBatches = new Set<string>();
+		for (const inv of existingTaxInvoices) {
+			for (const bId of inv.coveredBatchIds) {
+				buyerTaxedBatches.add(`${inv.buyerId}:${bId}`);
+			}
+			if (Array.isArray(inv.breakdownDetail)) {
+				for (const item of inv.breakdownDetail as unknown as BreakdownItem[]) {
+					if (item.itemId) taxedItemIds.add(item.itemId);
+				}
+			}
+		}
+
+		for (const it of itemsToRelease) {
+			if (
+				taxedItemIds.has(it.itemId) ||
+				buyerTaxedBatches.has(`${it.buyerId}:${it.batchId}`)
+			) {
+				throw AppError.conflict(
+					"CONFLICT",
+					`Item "${it.item}" untuk buyer ${it.buyerId} sudah pernah diterbitkan tagihan tax-nya`,
+				);
+			}
+		}
+
 		const invoices = [];
 
 		for (const [buyerId, items] of buyerItemMap.entries()) {
@@ -792,6 +859,15 @@ export async function verifyTaxPayment(
 		throw AppError.notFound("Pembayaran tax tidak ditemukan");
 	}
 
+	if (existing.taxVerificationStatus === input.status) {
+		return {
+			id: existing.id,
+			taxVerificationStatus: existing.taxVerificationStatus,
+			rejectReason: existing.rejectReason,
+			verifiedAt: existing.verifiedAt,
+		};
+	}
+
 	const result = await prisma.$transaction(async (tx) => {
 		const updatedPayment = await tx.taxPayment.update({
 			where: { id },
@@ -820,11 +896,27 @@ export async function verifyTaxPayment(
 
 			const totalPaid = Number(approvedPayments._sum.amount ?? 0);
 			const invoiceTotal = Number(existing.taxInvoice.taxInvoiceTotal);
+			const setting = await tx.setting.findUnique({
+				where: { id: "singleton" },
+				select: { penaltyPerDay: true },
+			});
+			const penaltyPerDay = Number(setting?.penaltyPerDay ?? 2000);
+			const applicablePenalty = existing.taxInvoice.deadlinePayment
+				? calcPenalty(
+						existing.taxInvoice.deadlinePayment,
+						penaltyPerDay,
+						false,
+						existing.paymentDate ?? new Date(),
+					)
+				: 0;
 
-			if (totalPaid >= invoiceTotal) {
+			if (totalPaid >= invoiceTotal + applicablePenalty) {
 				await tx.taxInvoice.update({
 					where: { id: existing.taxInvoiceId },
-					data: { status: TaxInvoiceStatus.PAID },
+					data: {
+						status: TaxInvoiceStatus.PAID,
+						...(applicablePenalty > 0 && { penaltyAmount: applicablePenalty }),
+					},
 				});
 			}
 
@@ -841,6 +933,33 @@ export async function verifyTaxPayment(
 				},
 			});
 		} else if (input.status === "REJECTED") {
+			if (existing.taxInvoice.status === TaxInvoiceStatus.PAID) {
+				const approvedPayments = await tx.taxPayment.aggregate({
+					where: {
+						taxInvoiceId: existing.taxInvoiceId,
+						taxVerificationStatus: VerificationStatus.APPROVED,
+					},
+					_sum: { amount: true },
+				});
+				const totalPaid = Number(approvedPayments._sum.amount ?? 0);
+				const requiredTotal =
+					Number(existing.taxInvoice.taxInvoiceTotal) +
+					Number(existing.taxInvoice.penaltyAmount ?? 0);
+				if (totalPaid < requiredTotal) {
+					const isOverdue =
+						existing.taxInvoice.deadlinePayment &&
+						new Date() > new Date(existing.taxInvoice.deadlinePayment);
+					await tx.taxInvoice.update({
+						where: { id: existing.taxInvoiceId },
+						data: {
+							status: isOverdue
+								? TaxInvoiceStatus.OVERDUE
+								: TaxInvoiceStatus.RELEASED,
+						},
+					});
+				}
+			}
+
 			// In-app notification
 			await tx.notification.create({
 				data: {

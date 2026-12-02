@@ -1,5 +1,10 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { PoCoStatus, type PoOrderType, Role } from "@/generated/prisma/enums";
+import {
+	PoCoStatus,
+	type PoOrderType,
+	Role,
+	VerificationStatus,
+} from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
@@ -115,6 +120,8 @@ async function resolveOrCreateBuyer(
 			role: Role.BUYER,
 			isOnboarded: true,
 			isActive: true,
+			approvalStatus: VerificationStatus.APPROVED,
+			approvedAt: new Date(),
 		},
 		select: { id: true },
 	});

@@ -28,13 +28,20 @@ export function detectMimeFromBuffer(buf: Buffer): string | null {
 	return null;
 }
 
-export function validateImageMime(file: Express.Multer.File): void {
+const MIME_EXTENSIONS: Record<string, string> = {
+	"image/jpeg": "jpg",
+	"image/png": "png",
+	"image/webp": "webp",
+};
+
+export function validateImageMime(file: Express.Multer.File): string {
 	const detectedMime = detectMimeFromBuffer(file.buffer);
 	if (!detectedMime || !ALLOWED_MIME_TYPES.includes(detectedMime as never)) {
 		throw AppError.badRequest(
 			"Format file tidak didukung. Harap unggah file JPEG, PNG, atau WEBP.",
 		);
 	}
+	return MIME_EXTENSIONS[detectedMime] ?? "jpg";
 }
 
 export const uploadPaymentProof: RequestHandler = multer({
@@ -46,7 +53,9 @@ export const uploadPaymentProof: RequestHandler = multer({
 			cb(null, true);
 		} else {
 			cb(
-				new Error(
+				new AppError(
+					400,
+					"UPLOAD_INVALID_MIME",
 					"Format file tidak didukung. Harap unggah file JPEG, PNG, atau WEBP.",
 				),
 			);

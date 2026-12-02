@@ -12,6 +12,7 @@ export const auth = betterAuth({
 	}),
 	trustedOrigins: [
 		process.env.NODE_ENV !== "production" && "http://localhost:5173",
+		process.env.NODE_ENV !== "production" && "http://localhost:5174",
 		process.env.FRONTEND_ADMIN_URL,
 		process.env.FRONTEND_BUYER_URL,
 	]

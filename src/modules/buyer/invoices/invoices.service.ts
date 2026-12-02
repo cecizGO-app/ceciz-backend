@@ -1,8 +1,24 @@
-import { CountryCode } from "@/generated/prisma/enums";
+import type { Prisma } from "@/generated/prisma/client";
+import {
+	CountryCode,
+	InvoiceStatus,
+	VerificationStatus,
+} from "@/generated/prisma/enums";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { calcPenalty } from "@/services/penalty.service";
 import type { GetInvoicesQuery } from "./invoices.schema.js";
+
+function resolveEffectiveStatus(
+	status: InvoiceStatus,
+	deadline: Date,
+	now: Date = new Date(),
+): InvoiceStatus {
+	if (status === InvoiceStatus.UNPAID && deadline.getTime() < now.getTime()) {
+		return InvoiceStatus.OVERDUE;
+	}
+	return status;
+}
 
 async function getPenaltyPerDay(): Promise<number> {
 	const settings = await prisma.setting.findUnique({
@@ -14,12 +30,30 @@ async function getPenaltyPerDay(): Promise<number> {
 
 export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 	const { skip, take } = getPaginationArgs(query);
+	const now = new Date();
 
-	const where = {
-		buyerId,
-		...(query.status && { invoiceStatus: query.status }),
-		...(query.batch_id && { batchId: query.batch_id }),
-	};
+	const and: Prisma.InvoiceWhereInput[] = [{ buyerId }];
+	if (query.batch_id) and.push({ batchId: query.batch_id });
+	if (query.status === InvoiceStatus.UNPAID) {
+		and.push({
+			invoiceStatus: InvoiceStatus.UNPAID,
+			deadlinePayment: { gte: now },
+		});
+	} else if (query.status === InvoiceStatus.OVERDUE) {
+		and.push({
+			OR: [
+				{ invoiceStatus: InvoiceStatus.OVERDUE },
+				{
+					invoiceStatus: InvoiceStatus.UNPAID,
+					deadlinePayment: { lt: now },
+				},
+			],
+		});
+	} else if (query.status) {
+		and.push({ invoiceStatus: query.status });
+	}
+
+	const where: Prisma.InvoiceWhereInput = { AND: and };
 
 	const [invoices, total] = await Promise.all([
 		prisma.invoice.findMany({
@@ -43,30 +77,45 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 						batchNumber: true,
 					},
 				},
+				payments: {
+					where: { verificationStatus: VerificationStatus.APPROVED },
+					select: { amount: true },
+				},
 			},
 		}),
 		prisma.invoice.count({ where }),
 	]);
 
 	const penaltyPerDay = await getPenaltyPerDay();
-	const now = new Date();
 
 	const data = invoices.map((inv) => {
-		const isPaid = inv.invoiceStatus === "PAID";
-		const penaltyAmount = isPaid
-			? 0
-			: calcPenalty(inv.deadlinePayment, penaltyPerDay, inv.penaltyWaived, now);
+		const isPaid = inv.invoiceStatus === InvoiceStatus.PAID;
 		const totalAmount = Number(inv.totalAmount);
+		const isJpPendingPrice =
+			inv.batch.countryCode === CountryCode.JP && totalAmount <= 0;
+		const penaltyAmount =
+			isPaid || isJpPendingPrice
+				? 0
+				: calcPenalty(inv.deadlinePayment, penaltyPerDay, inv.penaltyWaived, now);
+		const totalPaid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+		const amountDue = isJpPendingPrice ? 0 : totalAmount + penaltyAmount;
 
 		return {
 			id: inv.id,
 			batch_id: inv.batchId,
 			batch: inv.batch,
+			available: !isJpPendingPrice,
+			price_status: isJpPendingPrice ? "PENDING" : "AVAILABLE",
 			total_amount: totalAmount,
-			invoice_status: inv.invoiceStatus,
+			invoice_status: isJpPendingPrice
+				? inv.invoiceStatus
+				: resolveEffectiveStatus(inv.invoiceStatus, inv.deadlinePayment, now),
 			deadline_payment: inv.deadlinePayment,
 			penalty_amount: penaltyAmount,
-			amount_due: totalAmount + penaltyAmount,
+			penalty_waived: inv.penaltyWaived,
+			amount_due: amountDue,
+			total_paid: totalPaid,
+			remaining_amount: Math.max(amountDue - totalPaid, 0),
 			created_at: inv.createdAt,
 		};
 	});
@@ -94,6 +143,7 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 					amount: true,
 					paymentMethod: true,
 					paymentDate: true,
+					paymentProofUrl: true,
 					verificationStatus: true,
 					rejectReason: true,
 					createdAt: true,
@@ -104,9 +154,9 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 
 	if (!invoice) return null;
 
-	// JP gating: if JP and harga_jual is null, return limited info
+	// JP gating: if JP and harga_jual is null/0, return limited info
 	const isJp = invoice.batch.countryCode === CountryCode.JP;
-	if (isJp && Number(invoice.totalAmount) === 0) {
+	if (isJp && Number(invoice.totalAmount) <= 0) {
 		return {
 			available: false,
 			message: "Menunggu konfirmasi harga dari admin",
@@ -115,7 +165,7 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 
 	const penaltyPerDay = await getPenaltyPerDay();
 	const now = new Date();
-	const isPaid = invoice.invoiceStatus === "PAID";
+	const isPaid = invoice.invoiceStatus === InvoiceStatus.PAID;
 	const penaltyAmount = isPaid
 		? 0
 		: calcPenalty(
@@ -125,6 +175,10 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 				now,
 			);
 	const totalAmount = Number(invoice.totalAmount);
+	const amountDue = totalAmount + penaltyAmount;
+	const totalPaid = invoice.payments
+		.filter((p) => p.verificationStatus === VerificationStatus.APPROVED)
+		.reduce((s, p) => s + Number(p.amount), 0);
 	const latestPayment = invoice.payments[0] ?? null;
 
 	return {
@@ -134,10 +188,17 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 		batch: invoice.batch,
 		total_amount: totalAmount,
 		item_detail: invoice.itemDetail,
-		invoice_status: invoice.invoiceStatus,
+		invoice_status: resolveEffectiveStatus(
+			invoice.invoiceStatus,
+			invoice.deadlinePayment,
+			now,
+		),
 		deadline_payment: invoice.deadlinePayment,
 		penalty_amount: penaltyAmount,
-		amount_due: totalAmount + penaltyAmount,
+		penalty_waived: invoice.penaltyWaived,
+		amount_due: amountDue,
+		total_paid: totalPaid,
+		remaining_amount: Math.max(amountDue - totalPaid, 0),
 		latest_payment_status: latestPayment?.verificationStatus ?? null,
 		reject_reason: latestPayment?.rejectReason ?? null,
 		payments: invoice.payments.map((p) => ({
