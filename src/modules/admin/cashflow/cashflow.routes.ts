@@ -21,7 +21,7 @@ export const cashflowRouter: Router = Router();
 cashflowRouter.get(
 	"/api/v1/admin/cashflow/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getCashflowStatsQuerySchema),
 	handleGetCashflowStats,
 );
@@ -29,7 +29,7 @@ cashflowRouter.get(
 cashflowRouter.get(
 	"/api/v1/admin/cashflow",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getCashflowQuerySchema),
 	handleGetCashflowEntries,
 );
@@ -37,7 +37,7 @@ cashflowRouter.get(
 cashflowRouter.post(
 	"/api/v1/admin/cashflow",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", createCashflowSchema),
 	handleCreateCashflowEntry,
 );
@@ -45,7 +45,7 @@ cashflowRouter.post(
 cashflowRouter.patch(
 	"/api/v1/admin/cashflow/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", updateCashflowSchema),
 	handleUpdateCashflowEntry,
 );
@@ -53,6 +53,6 @@ cashflowRouter.patch(
 cashflowRouter.delete(
 	"/api/v1/admin/cashflow/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleDeleteCashflowEntry,
 );

@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logAudit } from "@/lib/auditLog";
 import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
 	BulkVerifyPaymentInput,
@@ -30,6 +31,17 @@ export async function handleVerifyPayment(req: Request, res: Response) {
 	const id = req.params.id as string;
 	const input = req.body as VerifyPaymentInput;
 	const result = await paymentsService.verifyPayment(id, input, req.user?.id);
+	if (req.user) {
+		await logAudit({
+			action: input.status === "APPROVED" ? "APPROVE_PAYMENT" : "REJECT_PAYMENT",
+			actorId: req.user.id,
+			actorName: req.user.name,
+			actorRole: req.user.role,
+			entityType: "PAYMENT",
+			entityId: id,
+			metadata: { status: input.status, rejectReason: input.rejectReason ?? null },
+		});
+	}
 	return sendSuccess(res, result);
 }
 

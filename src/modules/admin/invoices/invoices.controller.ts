@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logAudit } from "@/lib/auditLog";
 import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
 	GenerateInvoicesInput,
@@ -40,5 +41,16 @@ export async function handleWaivePenalty(req: Request, res: Response) {
 	const id = req.params.id as string;
 	const input = req.body as WaivePenaltyInput;
 	const result = await invoicesService.waivePenalty(id, input, req.user?.id);
+	if (req.user) {
+		await logAudit({
+			action: "WAIVE_PENALTY",
+			actorId: req.user.id,
+			actorName: req.user.name,
+			actorRole: req.user.role,
+			entityType: "INVOICE",
+			entityId: id,
+			metadata: { reason: input.reason },
+		});
+	}
 	return sendSuccess(res, result);
 }

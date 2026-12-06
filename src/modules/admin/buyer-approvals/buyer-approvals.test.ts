@@ -85,6 +85,7 @@ describe("Admin Buyer Approvals Service", () => {
 					AND: [
 						{ role: Role.BUYER },
 						{ approvalStatus: VerificationStatus.PENDING },
+						{ isOnboarded: true },
 						{ lineGroup: LineGroup.GO_1 },
 						{
 							OR: [

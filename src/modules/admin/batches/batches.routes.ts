@@ -5,19 +5,23 @@ import { validate } from "@/middleware/validate";
 import {
 	handleCreateBatch,
 	handleDeleteBatch,
+	handleDoneLaba,
 	handleGetAdminUsers,
 	handleGetBatchById,
 	handleGetBatches,
 	handleGetBatchFormOptions,
 	handleGetBatchStats,
 	handleGetNextBatchNumber,
+	handleReassignSlot,
 	handleUpdateBatch,
 } from "./batches.controller.js";
 import {
 	createBatchSchema,
+	doneLabaSchema,
 	getAdminUsersQuerySchema,
 	getBatchQuerySchema,
 	getNextBatchNumberQuerySchema,
+	reassignSlotSchema,
 	updateBatchSchema,
 } from "./batches.schema.js";
 
@@ -59,6 +63,22 @@ batchesRouter.get(
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
 	handleGetBatchStats,
+);
+
+batchesRouter.patch(
+	"/api/v1/admin/batches/:id/reassign-slot",
+	requireAuth,
+	requireRole(["OWNER", "STAFF"]),
+	validate("body", reassignSlotSchema),
+	handleReassignSlot,
+);
+
+batchesRouter.patch(
+	"/api/v1/admin/batches/:id/done-laba",
+	requireAuth,
+	requireRole(["OWNER"]),
+	validate("body", doneLabaSchema),
+	handleDoneLaba,
 );
 
 batchesRouter.patch(

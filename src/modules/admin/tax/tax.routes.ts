@@ -11,14 +11,18 @@ import {
 	handleGetTaxPreview,
 	handleGetTaxStats,
 	handleReleaseTaxInvoices,
+	handleUpdateTaxInvoice,
 	handleVerifyTaxPayment,
+	handleWaiveTaxPenalty,
 } from "./tax.controller.js";
 import {
 	bulkVerifyTaxPaymentSchema,
 	getTaxInvoicesAdminQuerySchema,
 	getTaxPaymentsAdminQuerySchema,
 	releaseTaxSchema,
+	updateTaxInvoiceSchema,
 	verifyTaxPaymentSchema,
+	waiveTaxPenaltySchema,
 } from "./tax.schema.js";
 
 export const taxRouter: Router = Router();
@@ -27,7 +31,7 @@ export const taxRouter: Router = Router();
 taxRouter.get(
 	"/api/v1/admin/taxes/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetTaxStats,
 );
 
@@ -35,7 +39,7 @@ taxRouter.get(
 taxRouter.get(
 	"/api/v1/admin/taxes/preview",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetTaxPreview,
 );
 
@@ -43,7 +47,7 @@ taxRouter.get(
 taxRouter.post(
 	"/api/v1/admin/taxes/releases",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", releaseTaxSchema),
 	handleReleaseTaxInvoices,
 );
@@ -52,7 +56,7 @@ taxRouter.post(
 taxRouter.get(
 	"/api/v1/admin/taxes/payments",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getTaxPaymentsAdminQuerySchema),
 	handleGetTaxPayments,
 );
@@ -60,7 +64,7 @@ taxRouter.get(
 taxRouter.post(
 	"/api/v1/admin/taxes/payments/bulk-verify",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", bulkVerifyTaxPaymentSchema),
 	handleBulkVerifyTaxPayments,
 );
@@ -68,14 +72,14 @@ taxRouter.post(
 taxRouter.get(
 	"/api/v1/admin/taxes/payments/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetTaxPaymentById,
 );
 
 taxRouter.patch(
 	"/api/v1/admin/taxes/payments/:id/verify",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", verifyTaxPaymentSchema),
 	handleVerifyTaxPayment,
 );
@@ -84,7 +88,7 @@ taxRouter.patch(
 taxRouter.get(
 	"/api/v1/admin/taxes/invoices",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getTaxInvoicesAdminQuerySchema),
 	handleGetTaxInvoices,
 );
@@ -92,7 +96,7 @@ taxRouter.get(
 taxRouter.get(
 	"/api/v1/admin/taxes",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getTaxInvoicesAdminQuerySchema),
 	handleGetTaxInvoices,
 );
@@ -100,6 +104,22 @@ taxRouter.get(
 taxRouter.get(
 	"/api/v1/admin/taxes/invoices/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetTaxInvoiceById,
+);
+
+taxRouter.patch(
+	"/api/v1/admin/taxes/invoices/:id/waive-penalty",
+	requireAuth,
+	requireRole(["OWNER"]),
+	validate("body", waiveTaxPenaltySchema),
+	handleWaiveTaxPenalty,
+);
+
+taxRouter.patch(
+	"/api/v1/admin/taxes/invoices/:id",
+	requireAuth,
+	requireRole(["OWNER"]),
+	validate("body", updateTaxInvoiceSchema),
+	handleUpdateTaxInvoice,
 );

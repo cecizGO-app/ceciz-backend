@@ -1,5 +1,11 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { LineGroup, Role, VerificationStatus } from "@/generated/prisma/enums";
+import {
+	LineGroup,
+	NotificationChannel,
+	NotificationType,
+	Role,
+	VerificationStatus,
+} from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
@@ -33,6 +39,7 @@ export async function getBuyerApprovalStats() {
 				where: {
 					role: Role.BUYER,
 					approvalStatus: VerificationStatus.PENDING,
+					isOnboarded: true,
 				},
 			}),
 			prisma.user.count({
@@ -86,6 +93,9 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 
 	if (query.status) {
 		andConditions.push({ approvalStatus: query.status });
+		if (query.status === VerificationStatus.PENDING) {
+			andConditions.push({ isOnboarded: true });
+		}
 	}
 
 	if (query.lineGroup) {
@@ -108,12 +118,16 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 		limit: query.limit,
 	});
 
+	const isPendingTab = query.status === VerificationStatus.PENDING;
+
 	const [total, buyers] = await Promise.all([
 		prisma.user.count({ where }),
 		prisma.user.findMany({
 			where,
 			select: buyerApprovalSelect,
-			orderBy: [{ approvalSubmittedAt: "desc" }, { createdAt: "desc" }],
+			orderBy: isPendingTab
+				? [{ approvalSubmittedAt: "asc" }, { createdAt: "asc" }]
+				: [{ approvalSubmittedAt: "desc" }, { createdAt: "desc" }],
 			skip,
 			take,
 		}),
@@ -157,6 +171,33 @@ export async function verifyBuyerApproval(
 		},
 		select: buyerApprovalSelect,
 	});
+
+	// Kirim notifikasi in-app ke buyer
+	if ((isApproved || isRejected) && prisma.notification?.create) {
+		try {
+			await prisma.notification.create({
+				data: {
+					buyerId,
+					channel: NotificationChannel.IN_APP,
+					type: isApproved
+						? NotificationType.BUYER_ACCOUNT_APPROVED
+						: NotificationType.BUYER_ACCOUNT_REJECTED,
+					title: isApproved
+						? "Akun Buyer Disetujui"
+						: "Pengajuan Akun Buyer Ditolak",
+					body: isApproved
+						? "Selamat! Akun buyer Anda telah disetujui oleh admin. Anda sekarang dapat mengakses seluruh fitur."
+						: `Maaf, pengajuan akun Anda ditolak. Alasan: ${input.rejectReason ?? "Data tidak sesuai"}.`,
+					triggeredByEvent: isApproved
+						? "BUYER_ACCOUNT_APPROVED"
+						: "BUYER_ACCOUNT_REJECTED",
+					referenceId: buyerId,
+				},
+			});
+		} catch (err) {
+			console.error("[buyer-approvals] Failed to send notification:", err);
+		}
+	}
 
 	return {
 		...updated,

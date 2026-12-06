@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logAudit } from "@/lib/auditLog";
 import { sendSuccess } from "@/lib/response";
 import type {
 	BulkVerifyBuyerApprovalsInput,
@@ -30,6 +31,17 @@ export async function handleVerifyBuyerApproval(req: Request, res: Response) {
 		input,
 		req.user?.id,
 	);
+	if (req.user) {
+		await logAudit({
+			action: input.status === "APPROVED" ? "APPROVE_BUYER" : "REJECT_BUYER",
+			actorId: req.user.id,
+			actorName: req.user.name,
+			actorRole: req.user.role,
+			entityType: "USER",
+			entityId: id,
+			metadata: { status: input.status, rejectReason: input.rejectReason ?? null },
+		});
+	}
 	return sendSuccess(res, result);
 }
 

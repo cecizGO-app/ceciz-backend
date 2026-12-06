@@ -230,7 +230,10 @@ export async function getPayments(query: GetPaymentQueryInput) {
 	const [payments, total] = await Promise.all([
 		prisma.payment.findMany({
 			where,
-			orderBy: { createdAt: "desc" },
+			orderBy: {
+				createdAt:
+					query.status === VerificationStatus.PENDING ? "asc" : "desc",
+			},
 			...(skip !== undefined && { skip }),
 			...(take !== undefined && { take }),
 			include: {
@@ -320,6 +323,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 				id: p.buyer.id,
 				name: p.buyer.name,
 				email: p.buyer.email,
+				idLine: p.buyer.idLine,
 				contact: p.buyer.contact ?? p.buyer.idLine ?? "-",
 				handle: p.buyer.contact
 					? `@${p.buyer.contact.replace(/^@/, "")}`
@@ -468,11 +472,12 @@ async function applyPaymentVerification(
 	const totalPaid = Number(approvedSum._sum.amount ?? 0);
 	const invoiceTotal = Number(existingPayment.invoice.totalAmount);
 	const penaltyPerDay = await getPenaltyPerDay(tx);
+	const verifiedNow = updatedPayment.verifiedAt ?? new Date();
 	const applicablePenalty = calcPenalty(
 		existingPayment.invoice.deadlinePayment,
 		penaltyPerDay,
 		existingPayment.invoice.penaltyWaived,
-		existingPayment.paymentDate,
+		verifiedNow,
 	);
 
 	if (input.status === "APPROVED") {

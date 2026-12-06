@@ -22,7 +22,7 @@ export const invoicesRouter: Router = Router();
 invoicesRouter.get(
 	"/api/v1/admin/invoices/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetInvoiceStats,
 );
 
@@ -30,7 +30,7 @@ invoicesRouter.get(
 invoicesRouter.get(
 	"/api/v1/admin/invoices/preview/:batchId",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetInvoicePreview,
 );
 
@@ -38,7 +38,7 @@ invoicesRouter.get(
 invoicesRouter.post(
 	"/api/v1/admin/invoices/generate",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", generateInvoicesSchema),
 	handleGenerateInvoices,
 );
@@ -47,7 +47,7 @@ invoicesRouter.post(
 invoicesRouter.get(
 	"/api/v1/admin/invoices",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getInvoicesAdminQuerySchema),
 	handleGetInvoices,
 );
@@ -56,7 +56,7 @@ invoicesRouter.get(
 invoicesRouter.get(
 	"/api/v1/admin/invoices/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetInvoiceById,
 );
 

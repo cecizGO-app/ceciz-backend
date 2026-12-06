@@ -164,7 +164,7 @@ describe("Permission Matrix", () => {
 
 		const list = await getRolePermissions();
 		expect(list).toHaveLength(2);
-		expect(prisma.rolePermission.upsert).toHaveBeenCalledTimes(2);
+		expect(prisma.rolePermission.upsert).toHaveBeenCalledTimes(1);
 
 		vi.mocked(prisma.rolePermission.upsert).mockResolvedValue({
 			roleKey: "OPERATIONS_STAFF",

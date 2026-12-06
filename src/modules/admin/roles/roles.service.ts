@@ -10,42 +10,21 @@ import type {
 
 const DEFAULT_ROLE_MATRICES = [
 	{
-		roleKey: "OPERATIONS_STAFF",
-		label: "Operations Staff",
+		roleKey: "STAFF",
+		label: "Staff",
 		permissions: {
 			batch: { view: true, create: true, edit: true, delete: false },
 			calculation: { view: true, create: true, edit: true, delete: false },
-			paymentVerification: {
-				view: true,
-				create: true,
-				edit: true,
-				delete: true,
-			},
 			approvalBuyer: { view: true, create: true, edit: true, delete: false },
 			tracking: { view: true, create: true, edit: true, delete: false },
-			tax: { view: true, create: true, edit: true, delete: false },
-			poCo: { view: true, create: true, edit: true, delete: false },
-			cashflow: { view: false, create: false, edit: false, delete: false },
-			reports: { view: false, create: false, edit: false, delete: false },
-			settings: { view: false, create: false, edit: false, delete: false },
-		},
-	},
-	{
-		roleKey: "FINANCE_STAFF",
-		label: "Finance Staff",
-		permissions: {
-			batch: { view: true, create: false, edit: false, delete: false },
-			calculation: { view: true, create: false, edit: false, delete: false },
 			paymentVerification: {
-				view: true,
-				create: true,
-				edit: true,
+				view: false,
+				create: false,
+				edit: false,
 				delete: false,
 			},
-			approvalBuyer: { view: true, create: false, edit: false, delete: false },
-			tracking: { view: true, create: false, edit: false, delete: false },
-			tax: { view: true, create: true, edit: true, delete: false },
-			poCo: { view: true, create: true, edit: true, delete: false },
+			tax: { view: false, create: false, edit: false, delete: false },
+			poCo: { view: false, create: false, edit: false, delete: false },
 			cashflow: { view: false, create: false, edit: false, delete: false },
 			reports: { view: false, create: false, edit: false, delete: false },
 			settings: { view: false, create: false, edit: false, delete: false },
@@ -70,9 +49,7 @@ function formatStaffUser(user: {
 		email: user.email,
 		role: user.role,
 		staffTitle:
-			user.role === Role.OWNER
-				? "Owner"
-				: (user.staffTitle ?? "Operations Staff"),
+			user.role === Role.OWNER ? "Owner" : (user.staffTitle ?? "Staff"),
 		isActive: user.isActive,
 		lastActiveAt: user.sessions?.[0]?.updatedAt ?? user.updatedAt,
 		createdAt: user.createdAt,

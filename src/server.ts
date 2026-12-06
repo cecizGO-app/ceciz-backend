@@ -8,6 +8,7 @@ import { openApiSpec } from "@/docs/openapi";
 import { auth } from "@/lib/auth";
 import { errorHandler } from "@/middleware/errorHandler";
 import { notFound } from "@/middleware/notFound";
+import { auditLogsRouter as adminAuditLogsRouter } from "@/modules/admin/audit-logs/audit-logs.routes";
 import { batchesRouter as adminBatchesRouter } from "@/modules/admin/batches/batches.routes";
 import { buyerApprovalsRouter as adminBuyerApprovalsRouter } from "@/modules/admin/buyer-approvals/buyer-approvals.routes";
 import { cashflowRouter as adminCashflowRouter } from "@/modules/admin/cashflow/cashflow.routes";
@@ -20,6 +21,7 @@ import { rolesRouter as adminRolesRouter } from "@/modules/admin/roles/roles.rou
 import { settingsRouter as adminSettingsRouter } from "@/modules/admin/settings/settings.routes";
 import { taxRouter as adminTaxRouter } from "@/modules/admin/tax/tax.routes";
 import { trackingRouter as adminTrackingRouter } from "@/modules/admin/tracking/tracking.routes";
+import { whInvoicesRouter as adminWhInvoicesRouter } from "@/modules/admin/wh-invoices/wh-invoices.routes";
 import { batchesRouter as buyerBatchesRouter } from "@/modules/buyer/batches/batches.routes";
 import { historyRouter as buyerHistoryRouter } from "@/modules/buyer/history/history.routes";
 import { invoicesRouter as buyerInvoicesRouter } from "@/modules/buyer/invoices/invoices.routes";
@@ -84,6 +86,7 @@ app.all("/api/auth/*splat", toNodeHandler(auth));
 app.use(express.json({ limit: "1mb" }));
 
 // Admin Routes
+app.use(adminAuditLogsRouter);
 app.use(adminBatchesRouter);
 app.use(adminBuyerApprovalsRouter);
 app.use(adminDashboardRouter);
@@ -96,6 +99,7 @@ app.use(adminRolesRouter);
 app.use(adminSettingsRouter);
 app.use(adminTrackingRouter);
 app.use(adminTaxRouter);
+app.use(adminWhInvoicesRouter);
 
 // Buyer Routes
 app.use(buyerBatchesRouter);

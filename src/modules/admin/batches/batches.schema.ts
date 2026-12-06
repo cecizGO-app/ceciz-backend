@@ -66,6 +66,13 @@ export const createBatchSchema = z.object({
 	hargaTotal: z.coerce.number().nullable().optional(),
 	hargaTfSeller: z.coerce.number().nullable().optional(),
 	selisihHarga: z.coerce.number().nullable().optional(),
+	pemasukanTax: z.coerce.number().nullable().optional(),
+	tagihanPc: z.coerce.number().nullable().optional(),
+	tagihanFreebies: z.coerce.number().nullable().optional(),
+	hargaCoShopee: z.coerce.number().nullable().optional(),
+	hargaTagihanWh: z.coerce.number().nullable().optional(),
+	selisihTax: z.coerce.number().nullable().optional(),
+	labaKotor: z.coerce.number().nullable().optional(),
 	labaBersih: z.coerce.number().nullable().optional(),
 	items: z.array(batchItemInputSchema).optional(),
 });
@@ -75,6 +82,20 @@ export type CreateBatchInput = z.infer<typeof createBatchSchema>;
 export const updateBatchSchema = createBatchSchema.partial();
 
 export type UpdateBatchInput = z.infer<typeof updateBatchSchema>;
+
+export const reassignSlotSchema = z.object({
+	batchItemId: z.string().trim().min(1, "batchItemId wajib diisi"),
+	newBuyerId: z.string().trim().min(1, "newBuyerId wajib diisi"),
+	reason: z.string().trim().max(500).optional(),
+});
+
+export type ReassignSlotInput = z.infer<typeof reassignSlotSchema>;
+
+export const doneLabaSchema = z.object({
+	doneLaba: z.boolean(),
+});
+
+export type DoneLabaInput = z.infer<typeof doneLabaSchema>;
 
 const emptyStringToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
 	z.preprocess((val) => (val === "" ? undefined : val), schema);

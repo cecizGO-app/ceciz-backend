@@ -95,6 +95,8 @@ enum NotificationType {
   TAX_INVOICE_NEW
   TAX_REMINDER
   CHECKOUT_REMINDER
+  BUYER_ACCOUNT_APPROVED
+  BUYER_ACCOUNT_REJECTED
 }
 
 enum CashflowType {
@@ -104,7 +106,6 @@ enum CashflowType {
 
 enum PoOrderType {
   PO_ALBUM
-  CO_WEB
 }
 
 enum PoCoStatus {
@@ -223,6 +224,7 @@ model Batch {
   feeRekap      Decimal     @default(0) @db.Decimal(14, 2)
   feeNyelem     Decimal     @default(0) @db.Decimal(14, 2)
   rateHarian    Decimal?    @db.Decimal(14, 4) // Kurs hari ini (tidak ada di INA)
+  rateSeller    Decimal?    @db.Decimal(14, 4) // Rate transfer ke seller
   feeWh         Decimal?    @db.Decimal(14, 2)
   feeProxy      Decimal?    @db.Decimal(14, 2)
   adminNyelemId String?
@@ -231,10 +233,19 @@ model Batch {
   status        BatchStatus @default(OPEN)
 
   // Summary / Computed Cache fields
-  hargaTotal    Decimal?    @db.Decimal(14, 2)
-  hargaTfSeller Decimal?    @db.Decimal(14, 2)
-  selisihHarga  Decimal?    @db.Decimal(14, 2)
-  labaBersih    Decimal?    @db.Decimal(14, 2)
+  hargaTotal      Decimal?  @db.Decimal(14, 2)
+  hargaTfSeller   Decimal?  @db.Decimal(14, 2)
+  selisihHarga    Decimal?  @db.Decimal(14, 2)
+  pemasukanTax    Decimal?  @db.Decimal(14, 2)
+  tagihanPc       Decimal?  @db.Decimal(14, 2)
+  tagihanFreebies Decimal?  @db.Decimal(14, 2)
+  hargaCoShopee   Decimal?  @db.Decimal(14, 2)
+  hargaTagihanWh  Decimal?  @db.Decimal(14, 2)
+  selisihTax      Decimal?  @db.Decimal(14, 2)
+  labaKotor       Decimal?  @db.Decimal(14, 2)
+  labaBersih      Decimal?  @db.Decimal(14, 2)
+  doneLaba        Boolean   @default(false)
+  doneLabaAt      DateTime?
 
   items         BatchItem[]
   orders        Order[]
@@ -380,6 +391,12 @@ model TaxInvoice {
   maxCheckoutDate  DateTime
   status           TaxInvoiceStatus @default(DRAFT)
   penaltyAmount    Decimal          @default(0) @db.Decimal(14, 2)
+
+  // Waive Penalty (pembebasan denda oleh admin)
+  penaltyWaived       Boolean   @default(false)
+  penaltyWaivedReason String?
+  penaltyWaivedAt     DateTime?
+  penaltyWaivedById   String?
 
   payments         TaxPayment[]
 
@@ -581,7 +598,7 @@ model AdminFeePeriod {
 
 model RolePermission {
   id          String   @id @default(cuid())
-  roleKey     String   @unique // OPERATIONS_STAFF, FINANCE_STAFF
+  roleKey     String   @unique // STAFF
   label       String
   permissions Json     // { batch: { view, create, edit, delete }, ... }
 
@@ -589,4 +606,38 @@ model RolePermission {
   updatedAt   DateTime @updatedAt
 
   @@map("role_permissions")
+}
+
+model WhInvoice {
+  id               String   @id @default(cuid())
+  whInvoiceTotal   Decimal  @db.Decimal(14, 2)
+  invoiceDate      DateTime
+  coveredBatchIds  String[] @default([])
+  allocationDetail Json?    // [{ batchId, batchCode, totalPcs, allocatedAmount }]
+  notes            String?
+  createdById      String?
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([invoiceDate])
+  @@map("wh_invoices")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  action     String
+  actorId    String
+  actorName  String?
+  actorRole  Role?
+  entityType String
+  entityId   String
+  metadata   Json?
+
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("audit_logs")
 }

@@ -22,7 +22,7 @@ export const poAlbumsRouter: Router = Router();
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetPoAlbumStats,
 );
 
@@ -30,7 +30,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getPoAlbumsQuerySchema),
 	handleGetPoAlbums,
 );
@@ -39,7 +39,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.post(
 	"/api/v1/admin/po-albums",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", createPoAlbumsSchema),
 	handleCreatePoAlbums,
 );
@@ -48,7 +48,7 @@ poAlbumsRouter.post(
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetPoAlbumById,
 );
 
@@ -56,7 +56,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.patch(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", updatePoAlbumSchema),
 	handleUpdatePoAlbum,
 );
@@ -65,6 +65,6 @@ poAlbumsRouter.patch(
 poAlbumsRouter.delete(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleDeletePoAlbum,
 );

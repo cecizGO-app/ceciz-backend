@@ -1,10 +1,13 @@
 import type { Request, Response } from "express";
+import { logAudit } from "@/lib/auditLog";
 import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
 	CreateBatchInput,
+	DoneLabaInput,
 	GetAdminUsersQueryInput,
 	GetBatchQueryInput,
 	GetNextBatchNumberQueryInput,
+	ReassignSlotInput,
 	UpdateBatchInput,
 } from "./batches.schema.js";
 import * as batchesService from "./batches.service.js";
@@ -46,13 +49,46 @@ export async function handleGetAdminUsers(req: Request, res: Response) {
 
 export async function handleGetBatches(req: Request, res: Response) {
 	const query = req.query as unknown as GetBatchQueryInput;
-	const { data, pagination } = await batchesService.getBatches(query);
+	const { data, pagination } = await batchesService.getBatches(
+		query,
+		req.user?.role,
+	);
 	return sendSuccess(res, data, 200, pagination);
 }
 
 export async function handleGetBatchById(req: Request, res: Response) {
 	const id = req.params.id as string;
-	const result = await batchesService.getBatchById(id);
+	const result = await batchesService.getBatchById(id, req.user?.role);
+	return sendSuccess(res, result);
+}
+
+export async function handleReassignSlot(req: Request, res: Response) {
+	const id = req.params.id as string;
+	const input = req.body as ReassignSlotInput;
+	const result = await batchesService.reassignBatchSlot(id, input);
+	if (req.user) {
+		await logAudit({
+			action: "OPER_SLOT",
+			actorId: req.user.id,
+			actorName: req.user.name,
+			actorRole: req.user.role,
+			entityType: "BATCH_ITEM",
+			entityId: input.batchItemId,
+			metadata: {
+				batchId: id,
+				previousBuyerId: result.previousBuyerId,
+				newBuyerId: input.newBuyerId,
+				reason: input.reason ?? null,
+			},
+		});
+	}
+	return sendSuccess(res, result);
+}
+
+export async function handleDoneLaba(req: Request, res: Response) {
+	const id = req.params.id as string;
+	const input = req.body as DoneLabaInput;
+	const result = await batchesService.toggleDoneLaba(id, input.doneLaba);
 	return sendSuccess(res, result);
 }
 
