@@ -1,5 +1,4 @@
 import type { Request, Response } from "express";
-import { logAudit } from "@/lib/auditLog";
 import { AppError } from "@/lib/errors";
 import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
@@ -33,22 +32,12 @@ export async function handleCreateCashflowEntry(req: Request, res: Response) {
 export async function handleUpdateCashflowEntry(req: Request, res: Response) {
 	const id = req.params.id as string;
 	const input = req.body as UpdateCashflowInput;
-	const result = await cashflowService.updateCashflowEntry(id, input);
+	const result = await cashflowService.updateCashflowEntry(id, input, req.user);
 	return sendSuccess(res, result);
 }
 
 export async function handleDeleteCashflowEntry(req: Request, res: Response) {
 	const id = req.params.id as string;
-	const result = await cashflowService.deleteCashflowEntry(id);
-	if (req.user) {
-		await logAudit({
-			action: "DELETE_CASHFLOW",
-			actorId: req.user.id,
-			actorName: req.user.name,
-			actorRole: req.user.role,
-			entityType: "CASHFLOW",
-			entityId: id,
-		});
-	}
+	const result = await cashflowService.deleteCashflowEntry(id, req.user);
 	return sendSuccess(res, result);
 }

@@ -22,7 +22,7 @@ export const poAlbumsRouter: Router = Router();
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/stats",
 	requireAuth,
-	requireRole(["OWNER"]),
+	requireRole(["OWNER", "STAFF"]),
 	handleGetPoAlbumStats,
 );
 
@@ -30,7 +30,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums",
 	requireAuth,
-	requireRole(["OWNER"]),
+	requireRole(["OWNER", "STAFF"]),
 	validate("query", getPoAlbumsQuerySchema),
 	handleGetPoAlbums,
 );
@@ -48,7 +48,7 @@ poAlbumsRouter.post(
 poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER"]),
+	requireRole(["OWNER", "STAFF"]),
 	handleGetPoAlbumById,
 );
 

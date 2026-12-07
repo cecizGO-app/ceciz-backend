@@ -51,7 +51,7 @@ export async function createWhInvoice(
 		where: { id: { in: uniqueBatchIds } },
 		include: {
 			items: {
-				select: { pcs: true },
+				select: { pcs: true, feeNyelem: true },
 			},
 		},
 	});
@@ -59,6 +59,8 @@ export async function createWhInvoice(
 	if (batches.length === 0) {
 		throw AppError.notFound("Batch yang dipilih tidak ditemukan");
 	}
+
+	const batchMap = new Map(batches.map((b) => [b.id, b]));
 
 	const batchPcsList = batches.map((batch) => {
 		const totalPcs = batch.items.reduce((sum, item) => sum + (item.pcs || 1), 0);
@@ -109,10 +111,43 @@ export async function createWhInvoice(
 		});
 
 		for (const alloc of allocations) {
+			const batch = batchMap.get(alloc.batchId);
+			if (!batch) continue;
+
+			const tagihanPc = alloc.allocatedAmount;
+			const hargaTagihanWh = alloc.allocatedAmount;
+			const tagihanFreebies = Number(batch.tagihanFreebies ?? 0);
+			const hargaCoShopee = Number(batch.hargaCoShopee ?? 0);
+			const selisihTax =
+				tagihanPc - (tagihanFreebies + hargaCoShopee + hargaTagihanWh);
+
+			const selisihHarga =
+				batch.selisihHarga !== null
+					? Number(batch.selisihHarga)
+					: Number(batch.hargaTotal ?? 0) - Number(batch.hargaTfSeller ?? 0);
+
+			const labaKotor = selisihHarga + selisihTax;
+
+			const feeRekap = Number(batch.feeRekap ?? 0);
+			const feeNyelemTotal =
+				batch.countryCode === "JP" || batch.countryCode === "INA"
+					? Number(batch.feeNyelem ?? 0)
+					: batch.items.reduce(
+							(sum, item) =>
+								sum + Number(item.feeNyelem ?? batch.feeNyelem ?? 0) * (item.pcs || 1),
+							0,
+						);
+
+			const labaBersih = labaKotor - feeNyelemTotal - feeRekap;
+
 			await tx.batch.update({
 				where: { id: alloc.batchId },
 				data: {
-					tagihanPc: alloc.allocatedAmount,
+					tagihanPc,
+					hargaTagihanWh,
+					selisihTax,
+					labaKotor,
+					labaBersih,
 				},
 			});
 		}

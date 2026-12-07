@@ -9,6 +9,7 @@ export type AuditAction =
 	| "REJECT_PAYMENT"
 	| "WAIVE_PENALTY"
 	| "OPER_SLOT"
+	| "UPDATE_CASHFLOW"
 	| "DELETE_CASHFLOW";
 
 export interface LogAuditParams {

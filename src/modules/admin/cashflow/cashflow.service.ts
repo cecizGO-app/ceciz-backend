@@ -1,5 +1,10 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { CashflowType, type PaymentMethod } from "@/generated/prisma/enums";
+import {
+	CashflowType,
+	type PaymentMethod,
+	type Role,
+} from "@/generated/prisma/enums";
+import { logAudit } from "@/lib/auditLog";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
@@ -175,13 +180,26 @@ export async function createCashflowEntry(
 // 4. Update
 // ==========================================
 
+export interface CashflowAuditActor {
+	id: string;
+	name?: string | null;
+	role?: Role | null;
+}
+
 export async function updateCashflowEntry(
 	id: string,
 	input: UpdateCashflowInput,
+	actor?: CashflowAuditActor,
 ) {
 	const existing = await prisma.cashflowEntry.findUnique({
 		where: { id },
-		select: { id: true },
+		select: {
+			id: true,
+			description: true,
+			amount: true,
+			type: true,
+			category: true,
+		},
 	});
 	if (!existing) {
 		throw AppError.notFound("Catatan cashflow tidak ditemukan");
@@ -207,6 +225,31 @@ export async function updateCashflowEntry(
 		},
 	});
 
+	if (actor) {
+		await logAudit({
+			action: "UPDATE_CASHFLOW",
+			actorId: actor.id,
+			actorName: actor.name ?? null,
+			actorRole: actor.role ?? null,
+			entityType: "CASHFLOW",
+			entityId: id,
+			metadata: {
+				before: {
+					description: existing.description,
+					amount: Number(existing.amount),
+					type: existing.type,
+					category: existing.category,
+				},
+				after: {
+					description: updated.description,
+					amount: Number(updated.amount),
+					type: updated.type,
+					category: updated.category,
+				},
+			},
+		});
+	}
+
 	return formatCashflowRow(updated);
 }
 
@@ -214,15 +257,44 @@ export async function updateCashflowEntry(
 // 5. Delete
 // ==========================================
 
-export async function deleteCashflowEntry(id: string) {
+export async function deleteCashflowEntry(
+	id: string,
+	actor?: CashflowAuditActor,
+) {
 	const existing = await prisma.cashflowEntry.findUnique({
 		where: { id },
-		select: { id: true },
+		select: {
+			id: true,
+			description: true,
+			amount: true,
+			type: true,
+			category: true,
+		},
 	});
 	if (!existing) {
 		throw AppError.notFound("Catatan cashflow tidak ditemukan");
 	}
 
 	await prisma.cashflowEntry.delete({ where: { id } });
+
+	if (actor) {
+		await logAudit({
+			action: "DELETE_CASHFLOW",
+			actorId: actor.id,
+			actorName: actor.name ?? null,
+			actorRole: actor.role ?? null,
+			entityType: "CASHFLOW",
+			entityId: id,
+			metadata: {
+				deleted: {
+					description: existing.description,
+					amount: Number(existing.amount),
+					type: existing.type,
+					category: existing.category,
+				},
+			},
+		});
+	}
+
 	return { id, deleted: true };
 }
