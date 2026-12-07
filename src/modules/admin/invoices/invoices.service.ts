@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
+	AuditAction,
 	CountryCode,
 	InvoiceStatus,
 	NotificationChannel,
@@ -10,6 +11,7 @@ import {
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/services/audit.service";
 import { calcOverdueDays, calcPenalty } from "@/services/penalty.service";
 import type {
 	GenerateInvoicesInput,
@@ -853,6 +855,19 @@ export async function waivePenalty(
 			penaltyAmount: 0,
 		},
 	});
+
+	if (adminUserId) {
+		await recordAuditLog({
+			userId: adminUserId,
+			action: AuditAction.WAIVE_PENALTY,
+			targetId: id,
+			reason: input.reason,
+			metadata: {
+				buyerId: invoice.buyerId,
+				waivedAmount,
+			},
+		});
+	}
 
 	const detail = await getInvoiceById(id);
 	return { waivedAmount, invoice: detail };

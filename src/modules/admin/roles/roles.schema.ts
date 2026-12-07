@@ -11,6 +11,7 @@ export const createStaffSchema = z.object({
 	staffTitle: emptyStringToUndefined(
 		z.string().trim().max(100).default("Operations Staff"),
 	),
+	modulePermissions: z.record(z.string(), z.boolean()).optional().nullable(),
 	isActive: z.boolean().default(true),
 });
 
@@ -22,6 +23,7 @@ export const updateStaffSchema = z.object({
 	staffTitle: emptyStringToUndefined(
 		z.string().trim().max(100).nullable().optional(),
 	),
+	modulePermissions: z.record(z.string(), z.boolean()).optional().nullable(),
 	isActive: z.boolean().optional(),
 });
 

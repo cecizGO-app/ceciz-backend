@@ -58,6 +58,23 @@ enum VerificationStatus {
   REJECTED
 }
 
+enum BuyerApprovalStatus {
+  UNSUBMITTED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AuditAction {
+  APPROVE_BUYER
+  REJECT_BUYER
+  APPROVE_PAYMENT
+  REJECT_PAYMENT
+  WAIVE_PENALTY
+  OPER_SLOT
+  DELETE_CASHFLOW
+}
+
 enum LineGroup {
   GO_1
   GO_2
@@ -87,6 +104,8 @@ enum NotificationChannel {
 }
 
 enum NotificationType {
+  BUYER_ACCOUNT_APPROVED
+  BUYER_ACCOUNT_REJECTED
   INVOICE_NEW
   PAYMENT_REMINDER
   PAYMENT_APPROVED
@@ -128,13 +147,15 @@ model User {
   staffTitle    String?
   contact              String?
   address              String?
+  dnLine               String?
   idLine               String?
   lineGroup            LineGroup?
-  approvalStatus       VerificationStatus @default(PENDING)
+  approvalStatus       BuyerApprovalStatus @default(UNSUBMITTED)
   approvalRejectReason String?
   approvalSubmittedAt  DateTime?
   approvedAt           DateTime?
   approvedBy           String?
+  modulePermissions    Json?
   isOnboarded          Boolean            @default(false)
   isActive             Boolean            @default(true)
   createdAt     DateTime  @default(now())
@@ -156,6 +177,7 @@ model User {
   cashflowEntries      CashflowEntry[]
   notifications        Notification[]
   pushSubscriptions    PushSubscription[]
+  auditLogs            AuditLog[]
 
   @@map("user")
 }
@@ -222,13 +244,18 @@ model Batch {
   feeGo         Decimal     @default(0) @db.Decimal(14, 2)
   feeRekap      Decimal     @default(0) @db.Decimal(14, 2)
   feeNyelem     Decimal     @default(0) @db.Decimal(14, 2)
-  rateHarian    Decimal?    @db.Decimal(14, 4) // Kurs hari ini (tidak ada di INA)
-  feeWh         Decimal?    @db.Decimal(14, 2)
-  feeProxy      Decimal?    @db.Decimal(14, 2)
-  adminNyelemId String?
-  adminNyelem   User?       @relation("AdminNyelem", fields: [adminNyelemId], references: [id])
-  proxyCoName   String?
-  status        BatchStatus @default(OPEN)
+  rateHarian      Decimal?    @db.Decimal(14, 4) // Kurs hari ini / rate jual ke buyer (tidak ada di INA)
+  rateSeller      Decimal?    @db.Decimal(14, 4) // Kurs aktual transfer ke seller (tidak ada di INA)
+  feeWh           Decimal?    @db.Decimal(14, 2)
+  feeProxy        Decimal?    @db.Decimal(14, 2)
+  tagihanPc       Decimal?    @db.Decimal(14, 2) // Auto-call dari alokasi proporsional wh_invoices
+  tagihanFreebies Decimal     @default(0) @db.Decimal(14, 2) // Dikurangkan di perhitungan laba bersih
+  adminNyelemId   String?
+  adminNyelem     User?       @relation("AdminNyelem", fields: [adminNyelemId], references: [id])
+  proxyCoName     String?
+  status          BatchStatus @default(OPEN)
+  doneLaba        Boolean     @default(false)
+  doneLabaAt      DateTime?
 
   // Summary / Computed Cache fields
   hargaTotal    Decimal?    @db.Decimal(14, 2)
@@ -353,6 +380,7 @@ model Tracking {
   description     String?
   checkedOut      Boolean        @default(false) // Admin monitoring checklist
   uploadedToAlbum Boolean        @default(false) // Admin monitoring checklist
+  isBilled        Boolean        @default(false) // Admin monitoring checklist 'Tagihan'
   notes           String?
   isArchived      Boolean        @default(false)
   archivedAt      DateTime?
@@ -380,6 +408,12 @@ model TaxInvoice {
   maxCheckoutDate  DateTime
   status           TaxInvoiceStatus @default(DRAFT)
   penaltyAmount    Decimal          @default(0) @db.Decimal(14, 2)
+
+  // Waive Penalty (pembebasan denda oleh admin)
+  penaltyWaived       Boolean   @default(false)
+  penaltyWaivedReason String?
+  penaltyWaivedAt     DateTime?
+  penaltyWaivedById   String?
 
   payments         TaxPayment[]
 
@@ -589,4 +623,42 @@ model RolePermission {
   updatedAt   DateTime @updatedAt
 
   @@map("role_permissions")
+}
+
+// ==========================================
+// WAREHOUSE INVOICES & AUDIT TRAIL (PRD v1.4)
+// ==========================================
+
+model WhInvoice {
+  id              String   @id @default(cuid())
+  whInvoiceTotal  Decimal  @db.Decimal(14, 2)
+  coveredBatchIds String[] @default([])
+  allocationRatio Json     // { [batchId]: ratio }
+  allocatedAmount Json     // { [batchId]: amount }
+  invoiceDate     DateTime
+  notes           String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([invoiceDate])
+  @@map("wh_invoices")
+}
+
+model AuditLog {
+  id        String      @id @default(cuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action    AuditAction
+  targetId  String
+  reason    String?
+  metadata  Json?
+
+  createdAt DateTime    @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
 }

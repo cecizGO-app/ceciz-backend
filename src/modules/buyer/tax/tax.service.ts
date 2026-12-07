@@ -89,6 +89,7 @@ export async function getTaxInvoices(
 				deadlinePayment: true,
 				maxCheckoutDate: true,
 				status: true,
+				penaltyWaived: true,
 				createdAt: true,
 				payments: {
 					where: { taxVerificationStatus: VerificationStatus.APPROVED },
@@ -103,9 +104,10 @@ export async function getTaxInvoices(
 
 	const data = taxInvoices.map((inv) => {
 		const isPaid = inv.status === TaxInvoiceStatus.PAID;
+		const penaltyWaived = inv.penaltyWaived ?? false;
 		const penaltyAmount = isPaid
 			? 0
-			: calcPenalty(inv.deadlinePayment, penaltyPerDay, false, now);
+			: calcPenalty(inv.deadlinePayment, penaltyPerDay, penaltyWaived, now);
 		const totalTax = Number(inv.taxInvoiceTotal);
 		const totalPaid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
 		const amountDue = totalTax + penaltyAmount;
@@ -122,6 +124,7 @@ export async function getTaxInvoices(
 			max_checkout_date: inv.maxCheckoutDate,
 			status: resolveEffectiveTaxStatus(inv.status, inv.deadlinePayment, now),
 			penalty_amount: penaltyAmount,
+			penalty_waived: penaltyWaived,
 			amount_due: amountDue,
 			total_paid: totalPaid,
 			remaining_amount: Math.max(amountDue - totalPaid, 0),
@@ -161,9 +164,15 @@ export async function getTaxInvoiceById(buyerId: string, taxInvoiceId: string) {
 	const { penaltyPerDay, maxStorageDays } = await getTaxSettings();
 	const now = new Date();
 	const isPaid = taxInvoice.status === TaxInvoiceStatus.PAID;
+	const penaltyWaived = taxInvoice.penaltyWaived ?? false;
 	const penaltyAmount = isPaid
 		? 0
-		: calcPenalty(taxInvoice.deadlinePayment, penaltyPerDay, false, now);
+		: calcPenalty(
+				taxInvoice.deadlinePayment,
+				penaltyPerDay,
+				penaltyWaived,
+				now,
+			);
 	const totalTax = Number(taxInvoice.taxInvoiceTotal);
 	const amountDue = totalTax + penaltyAmount;
 	const totalPaid = taxInvoice.payments

@@ -1,8 +1,11 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
+	AuditAction,
 	BatchStatus,
 	CountryCode,
 	InvoiceStatus,
+	NotificationChannel,
+	NotificationType,
 	OrderStatus,
 	Role,
 	TrackingStatus,
@@ -10,11 +13,13 @@ import {
 } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/services/audit.service";
 import type {
 	BatchItemInput,
 	CreateBatchInput,
 	GetAdminUsersQueryInput,
 	GetBatchQueryInput,
+	ReassignSlotInput,
 	UpdateBatchInput,
 } from "./batches.schema.js";
 
@@ -97,6 +102,7 @@ function computeBatchCalculations(params: {
 	feeGo: number;
 	feeRekap: number;
 	feeNyelem: number;
+	tagihanFreebies?: number;
 	items: BatchItemInput[];
 	dailyRateConfig?: Record<string, number>;
 	feeRekapTiersConfig?: FeeRekapTier[];
@@ -111,6 +117,7 @@ function computeBatchCalculations(params: {
 		feeGo,
 		feeRekap,
 		feeNyelem,
+		tagihanFreebies = 0,
 		items,
 		dailyRateConfig,
 		feeRekapTiersConfig,
@@ -179,7 +186,7 @@ function computeBatchCalculations(params: {
 		);
 		const computedSelisihHarga = computedHargaTotal - computedHargaTfSeller;
 		const computedLabaBersih =
-			computedSelisihHarga - feeNyelem - resolvedFeeRekap;
+			computedSelisihHarga - feeNyelem - resolvedFeeRekap - tagihanFreebies;
 
 		return {
 			resolvedFeeRekap,
@@ -214,7 +221,7 @@ function computeBatchCalculations(params: {
 		);
 		const computedSelisihHarga = computedHargaTotal - computedHargaTfSeller;
 		const computedLabaBersih =
-			computedSelisihHarga - feeNyelem - resolvedFeeRekap;
+			computedSelisihHarga - feeNyelem - resolvedFeeRekap - tagihanFreebies;
 
 		return {
 			resolvedFeeRekap,
@@ -260,7 +267,7 @@ function computeBatchCalculations(params: {
 	);
 	const computedSelisihHarga = computedHargaTotal - computedHargaTfSeller;
 	const computedLabaBersih =
-		computedSelisihHarga - resolvedFeeRekap - feeNyelemTotal;
+		computedSelisihHarga - resolvedFeeRekap - feeNyelemTotal - tagihanFreebies;
 
 	return {
 		resolvedFeeRekap,
@@ -327,6 +334,8 @@ async function syncOrdersForBatch(
 	batch: {
 		id: string;
 		countryCode: CountryCode;
+		batchNumber?: number;
+		title?: string;
 	},
 	items: Array<{
 		buyerId: string;
@@ -337,6 +346,21 @@ async function syncOrdersForBatch(
 	}>,
 ) {
 	const isJp = batch.countryCode === CountryCode.JP;
+	const setting =
+		typeof tx.setting?.findUnique === "function"
+			? await tx.setting.findUnique({
+					where: { id: "singleton" },
+					select: { deadlineBatchHours: true },
+				})
+			: null;
+	const deadlineHours = setting?.deadlineBatchHours ?? 24;
+	const now = new Date();
+	const defaultDeadline = new Date(
+		now.getTime() + deadlineHours * 60 * 60 * 1000,
+	);
+	const batchCode = batch.batchNumber
+		? `${batch.countryCode}-${String(batch.batchNumber).padStart(3, "0")}`
+		: batch.countryCode;
 
 	// Group items by buyerId
 	const itemsByBuyer = new Map<string, typeof items>();
@@ -374,7 +398,22 @@ async function syncOrdersForBatch(
 			});
 		}
 
-		// Sync existing unlocked unpaid invoice if already issued for this buyer & batch
+		// Compute buyer item details & total for Rekapan Jajan (auto-invoice on batch upload, PRD v1.4)
+		let missingPrice = false;
+		const itemDetail = buyerItems.map((i) => {
+			const rawPrice = isJp ? i.hargaJualPerBuyer : i.hargaPerBuyer;
+			if (rawPrice === null || rawPrice === undefined) missingPrice = true;
+			return {
+				item_name: i.description,
+				qty: i.pcs || 1,
+				harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
+			};
+		});
+		const computedTotal = missingPrice
+			? 0
+			: itemDetail.reduce((sum, d) => sum + d.harga_per_buyer * d.qty, 0);
+
+		// Sync or auto-create invoice for this buyer & batch
 		const existingInvoice = await tx.invoice.findFirst({
 			where: { batchId: batch.id, buyerId },
 			include: {
@@ -389,37 +428,68 @@ async function syncOrdersForBatch(
 			},
 		});
 
-		if (
+		if (!existingInvoice && typeof tx.invoice?.create === "function") {
+			const createdInvoice = await tx.invoice.create({
+				data: {
+					buyerId,
+					batchId: batch.id,
+					totalAmount: computedTotal,
+					itemDetail: itemDetail as unknown as Prisma.InputJsonValue,
+					jpHargaJual: isJp && !missingPrice ? computedTotal : null,
+					invoiceStatus: InvoiceStatus.UNPAID,
+					deadlinePayment: defaultDeadline,
+				},
+			});
+
+			// Send 1x INVOICE_NEW notification immediately (for JP: only when harga_jual_per_buyer is filled)
+			if (!missingPrice && typeof tx.notification?.create === "function") {
+				await tx.notification.create({
+					data: {
+						buyerId,
+						channel: NotificationChannel.IN_APP,
+						type: NotificationType.INVOICE_NEW,
+						title: `Tagihan Baru ${batchCode}`,
+						body: `Tagihan batch ${batchCode}${batch.title ? ` (${batch.title})` : ""} sebesar Rp${computedTotal.toLocaleString("id-ID")} — deadline ${deadlineHours} jam.`,
+						triggeredByEvent: "invoice.created",
+						referenceId: createdInvoice.id,
+					},
+				});
+			}
+		} else if (
 			existingInvoice &&
 			existingInvoice.invoiceStatus !== InvoiceStatus.PAID &&
 			existingInvoice.invoiceStatus !== InvoiceStatus.AWAITING_VERIFICATION &&
 			existingInvoice.payments.length === 0
 		) {
-			let missingPrice = false;
-			const itemDetail = buyerItems.map((i) => {
-				const rawPrice = isJp
-					? (i.hargaJualPerBuyer ?? i.hargaPerBuyer)
-					: i.hargaPerBuyer;
-				if (rawPrice === null || rawPrice === undefined) missingPrice = true;
-				return {
-					item_name: i.description,
-					qty: i.pcs || 1,
-					harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
-				};
-			});
-
 			if (!missingPrice) {
-				const totalAmount = itemDetail.reduce(
-					(sum, d) => sum + d.harga_per_buyer * d.qty,
-					0,
-				);
+				const jpJustPriced =
+					isJp &&
+					existingInvoice.jpHargaJual === null &&
+					Number(existingInvoice.totalAmount) <= 0;
+
 				await tx.invoice.update({
 					where: { id: existingInvoice.id },
 					data: {
 						itemDetail: itemDetail as unknown as Prisma.InputJsonValue,
-						totalAmount,
+						totalAmount: computedTotal,
+						...(isJp && { jpHargaJual: computedTotal }),
+						...(jpJustPriced && { deadlinePayment: defaultDeadline }),
 					},
 				});
+
+				if (jpJustPriced && typeof tx.notification?.create === "function") {
+					await tx.notification.create({
+						data: {
+							buyerId,
+							channel: NotificationChannel.IN_APP,
+							type: NotificationType.INVOICE_NEW,
+							title: `Tagihan Baru ${batchCode}`,
+							body: `Tagihan batch ${batchCode}${batch.title ? ` (${batch.title})` : ""} sebesar Rp${computedTotal.toLocaleString("id-ID")} — deadline ${deadlineHours} jam.`,
+							triggeredByEvent: "invoice.created",
+							referenceId: existingInvoice.id,
+						},
+					});
+				}
 			}
 		}
 	}
@@ -506,6 +576,7 @@ export async function createBatch(input: CreateBatchInput) {
 		feeGo: input.feeGo,
 		feeRekap: input.feeRekap,
 		feeNyelem: input.feeNyelem,
+		tagihanFreebies: input.tagihanFreebies ?? 0,
 		items: input.items ?? [],
 		dailyRateConfig: dailyRate,
 		...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
@@ -533,8 +604,10 @@ export async function createBatch(input: CreateBatchInput) {
 				feeRekap: resolvedFeeRekap,
 				feeNyelem: input.feeNyelem,
 				rateHarian: input.rateHarian ?? null,
+				rateSeller: input.rateSeller ?? null,
 				feeWh: input.feeWh ?? null,
 				feeProxy: input.feeProxy ?? null,
+				tagihanFreebies: input.tagihanFreebies ?? 0,
 				adminNyelemId: validAdminNyelemId,
 				proxyCoName: input.proxyCoName ?? null,
 				status: input.status ?? BatchStatus.OPEN,
@@ -670,7 +743,12 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 						: existingBatch.rateHarian !== null
 							? Number(existingBatch.rateHarian)
 							: null,
-				rateSeller: input.rateSeller,
+				rateSeller:
+					input.rateSeller !== undefined
+						? input.rateSeller
+						: existingBatch.rateSeller !== null
+							? Number(existingBatch.rateSeller)
+							: null,
 				shippingFee:
 					input.shippingFee !== undefined
 						? input.shippingFee
@@ -699,6 +777,10 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 					input.feeNyelem !== undefined
 						? input.feeNyelem
 						: Number(existingBatch.feeNyelem),
+				tagihanFreebies:
+					input.tagihanFreebies !== undefined
+						? input.tagihanFreebies
+						: Number(existingBatch.tagihanFreebies ?? 0),
 				items: itemsForCalculation,
 				dailyRateConfig: dailyRate,
 				...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
@@ -776,11 +858,17 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 				...(input.rateHarian !== undefined && {
 					rateHarian: input.rateHarian,
 				}),
+				...(input.rateSeller !== undefined && {
+					rateSeller: input.rateSeller,
+				}),
 				...(input.feeWh !== undefined && {
 					feeWh: input.feeWh,
 				}),
 				...(input.feeProxy !== undefined && {
 					feeProxy: input.feeProxy,
+				}),
+				...(input.tagihanFreebies !== undefined && {
+					tagihanFreebies: input.tagihanFreebies,
 				}),
 				...(validAdminNyelemId !== undefined && {
 					adminNyelemId: validAdminNyelemId,
@@ -1171,4 +1259,257 @@ export async function getBatchFormOptions() {
 			deadlineBatchHours: settings?.deadlineBatchHours ?? 24,
 		},
 	};
+}
+
+/**
+ * PRD Gabungan v1.4 §5.4 & §5.5: Oper Slot (Reassign kepemilikan item ke buyer lain).
+ * Tetap editable walau status pembayaran PAID; tercatat di AuditLog; TIDAK mengirim notifikasi ke buyer.
+ */
+export async function reassignBatchSlot(
+	batchId: string,
+	input: ReassignSlotInput,
+	adminId: string,
+) {
+	return prisma.$transaction(async (tx) => {
+		const batch = await tx.batch.findUnique({
+			where: { id: batchId },
+			include: { items: true },
+		});
+		if (!batch) {
+			throw AppError.notFound("Batch tidak ditemukan");
+		}
+
+		const targetItem = batch.items.find((i) => i.id === input.itemId);
+		if (!targetItem) {
+			throw AppError.notFound("Item batch tidak ditemukan");
+		}
+
+		const oldBuyerId = targetItem.buyerId;
+		if (oldBuyerId === input.newBuyerId) {
+			throw AppError.badRequest(
+				"Buyer tujuan sama dengan pemilik slot saat ini",
+			);
+		}
+
+		const newBuyer = await tx.user.findFirst({
+			where: { id: input.newBuyerId, role: Role.BUYER },
+			select: { id: true, name: true, dnLine: true, isActive: true },
+		});
+		if (!newBuyer || !newBuyer.isActive) {
+			throw AppError.notFound("Buyer tujuan tidak ditemukan atau tidak aktif");
+		}
+
+		const newBuyerDisplayName = newBuyer.dnLine || newBuyer.name;
+
+		// 1. Reassign BatchItem ownership
+		const updatedItem = await tx.batchItem.update({
+			where: { id: targetItem.id },
+			data: {
+				buyerId: newBuyer.id,
+				buyerName: newBuyerDisplayName,
+			},
+		});
+
+		// 2. Recompute remaining items for old buyer & updated items for new buyer
+		const allUpdatedItems = batch.items.map((item) =>
+			item.id === targetItem.id
+				? { ...item, buyerId: newBuyer.id, buyerName: newBuyerDisplayName }
+				: item,
+		);
+		const oldBuyerRemaining = allUpdatedItems.filter(
+			(i) => i.buyerId === oldBuyerId,
+		);
+		const newBuyerItems = allUpdatedItems.filter(
+			(i) => i.buyerId === newBuyer.id,
+		);
+
+		const isJp = batch.countryCode === CountryCode.JP;
+		const buildItemDetail = (list: typeof allUpdatedItems) =>
+			list.map((i) => {
+				const raw = isJp ? i.hargaJualPerBuyer : i.hargaPerBuyer;
+				return {
+					item_name: i.description,
+					qty: i.pcs || 1,
+					harga_per_buyer: Math.round(Number(raw ?? 0)),
+				};
+			});
+
+		// 3. Sync Orders for both buyers
+		const oldOrder = await tx.order.findFirst({
+			where: { batchId, buyerId: oldBuyerId },
+		});
+		if (oldOrder) {
+			if (oldBuyerRemaining.length === 0) {
+				await tx.order.update({
+					where: { id: oldOrder.id },
+					data: { orderStatus: OrderStatus.CANCELLED, itemQty: 0 },
+				});
+			} else {
+				const qty = oldBuyerRemaining.reduce((s, i) => s + (i.pcs || 1), 0);
+				await tx.order.update({
+					where: { id: oldOrder.id },
+					data: { itemQty: qty },
+				});
+			}
+		}
+
+		const newBuyerTotalQty = newBuyerItems.reduce(
+			(s, i) => s + (i.pcs || 1),
+			0,
+		);
+		const existingNewOrder = await tx.order.findFirst({
+			where: { batchId, buyerId: newBuyer.id },
+		});
+		if (existingNewOrder) {
+			await tx.order.update({
+				where: { id: existingNewOrder.id },
+				data: {
+					itemQty: newBuyerTotalQty,
+					orderStatus: OrderStatus.CONFIRMED,
+				},
+			});
+		} else {
+			await tx.order.create({
+				data: {
+					batchId,
+					buyerId: newBuyer.id,
+					itemQty: newBuyerTotalQty,
+					orderStatus: OrderStatus.CONFIRMED,
+				},
+			});
+		}
+
+		// 4. Sync Invoices — supports PAID invoices as well (Oper Slot tetap editable walau PAID)
+		const oldInvoice = await tx.invoice.findFirst({
+			where: { batchId, buyerId: oldBuyerId },
+		});
+		const newInvoice = await tx.invoice.findFirst({
+			where: { batchId, buyerId: newBuyer.id },
+		});
+
+		const newDetail = buildItemDetail(newBuyerItems);
+		const newTotal = newDetail.reduce(
+			(s, d) => s + d.harga_per_buyer * d.qty,
+			0,
+		);
+
+		if (oldInvoice && oldBuyerRemaining.length === 0 && !newInvoice) {
+			// Full slot transfer: move invoice directly to new buyer (preserves PAID status & payment records)
+			await tx.invoice.update({
+				where: { id: oldInvoice.id },
+				data: {
+					buyerId: newBuyer.id,
+					itemDetail: newDetail as unknown as Prisma.InputJsonValue,
+					totalAmount: newTotal,
+				},
+			});
+		} else {
+			if (oldInvoice) {
+				if (oldBuyerRemaining.length === 0) {
+					if (oldInvoice.invoiceStatus !== InvoiceStatus.PAID) {
+						await tx.invoice.delete({ where: { id: oldInvoice.id } });
+					}
+				} else {
+					const oldDetail = buildItemDetail(oldBuyerRemaining);
+					const oldTotal = oldDetail.reduce(
+						(s, d) => s + d.harga_per_buyer * d.qty,
+						0,
+					);
+					await tx.invoice.update({
+						where: { id: oldInvoice.id },
+						data: {
+							itemDetail: oldDetail as unknown as Prisma.InputJsonValue,
+							totalAmount: oldTotal,
+						},
+					});
+				}
+			}
+
+			if (newInvoice) {
+				await tx.invoice.update({
+					where: { id: newInvoice.id },
+					data: {
+						itemDetail: newDetail as unknown as Prisma.InputJsonValue,
+						totalAmount: newTotal,
+					},
+				});
+			} else {
+				const setting =
+					typeof tx.setting?.findUnique === "function"
+						? await tx.setting.findUnique({
+								where: { id: "singleton" },
+								select: { deadlineBatchHours: true },
+							})
+						: null;
+				const deadlineHours = setting?.deadlineBatchHours ?? 24;
+				await tx.invoice.create({
+					data: {
+						buyerId: newBuyer.id,
+						batchId,
+						totalAmount: newTotal,
+						itemDetail: newDetail as unknown as Prisma.InputJsonValue,
+						jpHargaJual: isJp && newTotal > 0 ? newTotal : null,
+						invoiceStatus:
+							oldInvoice?.invoiceStatus === InvoiceStatus.PAID
+								? InvoiceStatus.PAID
+								: InvoiceStatus.UNPAID,
+						deadlinePayment:
+							oldInvoice?.deadlinePayment ??
+							new Date(Date.now() + deadlineHours * 60 * 60 * 1000),
+					},
+				});
+			}
+		}
+
+		// 5. Append-only AuditLog (NO buyer notification per PRD v1.4)
+		await recordAuditLog(
+			{
+				userId: adminId,
+				action: AuditAction.OPER_SLOT,
+				targetId: targetItem.id,
+				reason: input.reason ?? null,
+				metadata: {
+					batchId,
+					itemId: targetItem.id,
+					oldBuyerId,
+					newBuyerId: newBuyer.id,
+					previousInvoiceStatus: oldInvoice?.invoiceStatus ?? null,
+				},
+			},
+			tx,
+		);
+
+		return {
+			item: updatedItem,
+			oldBuyerId,
+			newBuyerId: newBuyer.id,
+			newBuyerName: newBuyerDisplayName,
+		};
+	});
+}
+
+export async function toggleBatchDoneLaba(batchId: string, doneLaba: boolean) {
+	const existing = await prisma.batch.findUnique({
+		where: { id: batchId },
+		select: { id: true },
+	});
+	if (!existing) {
+		throw AppError.notFound("Batch tidak ditemukan");
+	}
+
+	return prisma.batch.update({
+		where: { id: batchId },
+		data: {
+			doneLaba,
+			doneLabaAt: doneLaba ? new Date() : null,
+		},
+		select: {
+			id: true,
+			countryCode: true,
+			batchNumber: true,
+			title: true,
+			doneLaba: true,
+			doneLabaAt: true,
+		},
+	});
 }

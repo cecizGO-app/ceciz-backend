@@ -65,6 +65,7 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 				id: true,
 				batchId: true,
 				totalAmount: true,
+				jpHargaJual: true,
 				invoiceStatus: true,
 				deadlinePayment: true,
 				penaltyWaived: true,
@@ -92,7 +93,9 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 		const isPaid = inv.invoiceStatus === InvoiceStatus.PAID;
 		const totalAmount = Number(inv.totalAmount);
 		const isJpPendingPrice =
-			inv.batch.countryCode === CountryCode.JP && totalAmount <= 0;
+			inv.batch.countryCode === CountryCode.JP &&
+			inv.jpHargaJual == null &&
+			totalAmount <= 0;
 		const penaltyAmount =
 			isPaid || isJpPendingPrice
 				? 0
@@ -156,7 +159,7 @@ export async function getInvoiceById(buyerId: string, invoiceId: string) {
 
 	// JP gating: if JP and harga_jual is null/0, return limited info
 	const isJp = invoice.batch.countryCode === CountryCode.JP;
-	if (isJp && Number(invoice.totalAmount) <= 0) {
+	if (isJp && invoice.jpHargaJual == null && Number(invoice.totalAmount) <= 0) {
 		return {
 			available: false,
 			message: "Menunggu konfirmasi harga dari admin",

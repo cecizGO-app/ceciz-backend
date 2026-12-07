@@ -1,4 +1,5 @@
 import {
+	BuyerApprovalStatus,
 	CountryCode,
 	InvoiceStatus,
 	NotificationChannel,
@@ -20,14 +21,14 @@ export async function createOrder(buyerId: string, _input: CreateOrderInput) {
 		if (!buyer?.isActive) {
 			throw AppError.forbidden("Akun buyer tidak aktif");
 		}
-		if (buyer.approvalStatus === VerificationStatus.REJECTED) {
+		if (buyer.approvalStatus === BuyerApprovalStatus.REJECTED) {
 			throw AppError.forbidden(
-				"Akun Anda ditolak. Silakan perbarui ID LINE dan grup LINE pada profil untuk pengajuan ulang.",
+				"Akun Anda ditolak. Silakan perbarui DN LINE, ID LINE, dan grup LINE pada profil untuk pengajuan ulang.",
 			);
 		}
-		if (buyer.approvalStatus !== VerificationStatus.APPROVED) {
+		if (buyer.approvalStatus !== BuyerApprovalStatus.APPROVED) {
 			throw AppError.forbidden(
-				"Akun Anda masih menunggu persetujuan admin. Lengkapi ID LINE dan grup LINE pada profil jika belum.",
+				"Akun Anda masih menunggu persetujuan admin. Lengkapi DN LINE, ID LINE, dan grup LINE terlebih dahulu.",
 			);
 		}
 
@@ -72,9 +73,7 @@ export async function createOrder(buyerId: string, _input: CreateOrderInput) {
 		// 4. Calculate total amount and item detail consistently with Admin Invoices
 		let missingPrice = false;
 		const itemDetail = buyerItems.map((item) => {
-			const rawPrice = isJp
-				? (item.hargaJualPerBuyer ?? item.hargaPerBuyer)
-				: item.hargaPerBuyer;
+			const rawPrice = isJp ? item.hargaJualPerBuyer : item.hargaPerBuyer;
 			if (rawPrice === null || rawPrice === undefined) {
 				missingPrice = true;
 			}

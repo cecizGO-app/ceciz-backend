@@ -12,9 +12,19 @@ export const DEFAULT_SETTINGS = {
 	taxRatePcKr: 6000,
 	taxRateNonPcPerGram: null as number | null,
 	feeRekapTiers: [
-		{ min_pcs: 1, max_pcs: 10, fee: 15000, label: "Tier 1 · 1-10 PC" },
-		{ min_pcs: 11, max_pcs: 25, fee: 25000, label: "Tier 2 · 11-25 PC" },
-		{ min_pcs: 26, max_pcs: null, fee: 40000, label: "Tier 3 · 26+ PC" },
+		{ min_pcs: 1, max_pcs: 1, fee: 2000, label: "1 barang" },
+		{ min_pcs: 2, max_pcs: 5, fee: 4000, label: "2-5 barang" },
+		{ min_pcs: 6, max_pcs: 10, fee: 6000, label: "6-10 barang" },
+		{ min_pcs: 11, max_pcs: 15, fee: 8000, label: "11-15 barang" },
+		{ min_pcs: 16, max_pcs: 20, fee: 11000, label: "16-20 barang" },
+		{ min_pcs: 21, max_pcs: 25, fee: 14000, label: "21-25 barang" },
+		{ min_pcs: 26, max_pcs: 30, fee: 17000, label: "26-30 barang" },
+		{ min_pcs: 31, max_pcs: 35, fee: 21000, label: "31-35 barang" },
+		{ min_pcs: 36, max_pcs: 40, fee: 25000, label: "36-40 barang" },
+		{ min_pcs: 41, max_pcs: 45, fee: 29000, label: "41-45 barang" },
+		{ min_pcs: 46, max_pcs: 50, fee: 33000, label: "46-50 barang" },
+		{ min_pcs: 51, max_pcs: 55, fee: 37000, label: "51-55 barang" },
+		{ min_pcs: 56, max_pcs: null, fee: 41000, label: "56+ barang" },
 	],
 	maxStorageDays: 60,
 	csContact: null as string | null,
@@ -60,6 +70,7 @@ function formatSettings(row: {
 			row.taxRateNonPcPerGram !== null ? Number(row.taxRateNonPcPerGram) : null,
 		feeRekapTiers: row.feeRekapTiers,
 		maxStorageDays: row.maxStorageDays,
+		maxCheckoutDays: row.maxStorageDays,
 		csContact: row.csContact,
 		googleFormUrl: row.googleFormUrl,
 		shopeeCheckoutUrl: row.shopeeCheckoutUrl,
@@ -110,6 +121,8 @@ export async function updateSettings(input: UpdateSettingsInput) {
 			}
 		: undefined;
 
+	const resolvedMaxStorageDays = input.maxCheckoutDays ?? input.maxStorageDays;
+
 	const updated = await prisma.setting.update({
 		where: { id: "singleton" },
 		data: {
@@ -140,8 +153,8 @@ export async function updateSettings(input: UpdateSettingsInput) {
 			...(input.feeRekapTiers !== undefined && {
 				feeRekapTiers: input.feeRekapTiers as unknown as Prisma.InputJsonValue,
 			}),
-			...(input.maxStorageDays !== undefined && {
-				maxStorageDays: input.maxStorageDays,
+			...(resolvedMaxStorageDays !== undefined && {
+				maxStorageDays: resolvedMaxStorageDays,
 			}),
 			...(input.csContact !== undefined && { csContact: input.csContact }),
 			...(input.googleFormUrl !== undefined && {

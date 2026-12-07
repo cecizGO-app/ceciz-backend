@@ -60,6 +60,10 @@ export const auth = betterAuth({
 				defaultValue: true,
 				input: false,
 			},
+			dnLine: {
+				type: "string",
+				required: false,
+			},
 			idLine: {
 				type: "string",
 				required: false,
@@ -69,9 +73,14 @@ export const auth = betterAuth({
 				required: false,
 			},
 			approvalStatus: {
-				type: ["PENDING", "APPROVED", "REJECTED"] as const,
+				type: ["UNSUBMITTED", "PENDING", "APPROVED", "REJECTED"] as const,
 				required: false,
-				defaultValue: "PENDING",
+				defaultValue: "UNSUBMITTED",
+				input: false,
+			},
+			modulePermissions: {
+				type: "string",
+				required: false,
 				input: false,
 			},
 		},

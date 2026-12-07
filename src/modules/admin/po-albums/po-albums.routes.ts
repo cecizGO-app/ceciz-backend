@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
+import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
@@ -23,6 +24,7 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canReadPoAlbum"),
 	handleGetPoAlbumStats,
 );
 
@@ -31,15 +33,17 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canReadPoAlbum"),
 	validate("query", getPoAlbumsQuerySchema),
 	handleGetPoAlbums,
 );
 
-// 3. Input bulk PO Album / CO Web
+// 3. Input bulk PO Album / CO Web (OWNER / staff with canWritePoAlbum)
 poAlbumsRouter.post(
 	"/api/v1/admin/po-albums",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canWritePoAlbum"),
 	validate("body", createPoAlbumsSchema),
 	handleCreatePoAlbums,
 );
@@ -49,6 +53,7 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canReadPoAlbum"),
 	handleGetPoAlbumById,
 );
 
@@ -57,6 +62,7 @@ poAlbumsRouter.patch(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canWritePoAlbum"),
 	validate("body", updatePoAlbumSchema),
 	handleUpdatePoAlbum,
 );
@@ -66,5 +72,6 @@ poAlbumsRouter.delete(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("canWritePoAlbum"),
 	handleDeletePoAlbum,
 );

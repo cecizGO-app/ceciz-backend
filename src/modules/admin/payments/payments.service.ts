@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
+	AuditAction,
 	CountryCode,
 	InvoiceStatus,
 	NotificationChannel,
@@ -11,6 +12,7 @@ import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { uploadToR2 } from "@/lib/r2";
 import { validateImageMime } from "@/modules/buyer/payments/upload.middleware";
+import { recordAuditLog } from "@/services/audit.service";
 import { calcPenalty } from "@/services/penalty.service";
 import type {
 	BulkVerifyPaymentInput,
@@ -555,6 +557,26 @@ async function applyPaymentVerification(
 				referenceId: existingPayment.id,
 			},
 		});
+	}
+
+	if (adminUserId) {
+		await recordAuditLog(
+			{
+				userId: adminUserId,
+				action:
+					input.status === "APPROVED"
+						? AuditAction.APPROVE_PAYMENT
+						: AuditAction.REJECT_PAYMENT,
+				targetId: existingPayment.id,
+				reason: input.status === "REJECTED" ? (input.rejectReason ?? null) : null,
+				metadata: {
+					invoiceId: existingPayment.invoiceId,
+					buyerId: existingPayment.buyerId,
+					amount: Number(existingPayment.amount),
+				},
+			},
+			tx,
+		);
 	}
 
 	return updatedPayment;

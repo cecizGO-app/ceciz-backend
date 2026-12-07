@@ -20,12 +20,14 @@ import { rolesRouter as adminRolesRouter } from "@/modules/admin/roles/roles.rou
 import { settingsRouter as adminSettingsRouter } from "@/modules/admin/settings/settings.routes";
 import { taxRouter as adminTaxRouter } from "@/modules/admin/tax/tax.routes";
 import { trackingRouter as adminTrackingRouter } from "@/modules/admin/tracking/tracking.routes";
+import { whInvoicesRouter as adminWhInvoicesRouter } from "@/modules/admin/wh-invoices/wh-invoices.routes";
 import { batchesRouter as buyerBatchesRouter } from "@/modules/buyer/batches/batches.routes";
 import { historyRouter as buyerHistoryRouter } from "@/modules/buyer/history/history.routes";
 import { invoicesRouter as buyerInvoicesRouter } from "@/modules/buyer/invoices/invoices.routes";
 import { notificationsRouter as buyerNotificationsRouter } from "@/modules/buyer/notifications/notifications.routes";
 import { ordersRouter as buyerOrdersRouter } from "@/modules/buyer/orders/orders.routes";
 import { paymentsRouter as buyerPaymentsRouter } from "@/modules/buyer/payments/payments.routes";
+import { poAlbumsRouter as buyerPoAlbumsRouter } from "@/modules/buyer/po-albums/po-albums.routes";
 import { profileRouter as buyerProfileRouter } from "@/modules/buyer/profile/profile.routes";
 import { pushRouter as buyerPushRouter } from "@/modules/buyer/push/push.routes";
 import { taxRouter as buyerTaxRouter } from "@/modules/buyer/tax/tax.routes";
@@ -96,12 +98,14 @@ app.use(adminRolesRouter);
 app.use(adminSettingsRouter);
 app.use(adminTrackingRouter);
 app.use(adminTaxRouter);
+app.use(adminWhInvoicesRouter);
 
 // Buyer Routes
 app.use(buyerBatchesRouter);
 app.use(buyerInvoicesRouter);
 app.use(buyerOrdersRouter);
 app.use(buyerPaymentsRouter);
+app.use(buyerPoAlbumsRouter);
 app.use(buyerProfileRouter);
 app.use(buyerTaxRouter);
 app.use(buyerTrackingRouter);

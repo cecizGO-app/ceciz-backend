@@ -1,8 +1,16 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { LineGroup, Role, VerificationStatus } from "@/generated/prisma/enums";
+import {
+	AuditAction,
+	BuyerApprovalStatus,
+	LineGroup,
+	NotificationChannel,
+	NotificationType,
+	Role,
+} from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/services/audit.service";
 import type {
 	BulkVerifyBuyerApprovalsInput,
 	GetBuyerApprovalsQueryInput,
@@ -13,6 +21,7 @@ const buyerApprovalSelect = {
 	id: true,
 	name: true,
 	email: true,
+	dnLine: true,
 	idLine: true,
 	lineGroup: true,
 	approvalStatus: true,
@@ -27,37 +36,49 @@ const buyerApprovalSelect = {
 } satisfies Prisma.UserSelect;
 
 export async function getBuyerApprovalStats() {
-	const [pendingCount, approvedCount, rejectedCount, activeGroupMembersCount] =
-		await Promise.all([
-			prisma.user.count({
-				where: {
-					role: Role.BUYER,
-					approvalStatus: VerificationStatus.PENDING,
-				},
-			}),
-			prisma.user.count({
-				where: {
-					role: Role.BUYER,
-					approvalStatus: VerificationStatus.APPROVED,
-				},
-			}),
-			prisma.user.count({
-				where: {
-					role: Role.BUYER,
-					approvalStatus: VerificationStatus.REJECTED,
-				},
-			}),
-			prisma.user.count({
-				where: {
-					role: Role.BUYER,
-					approvalStatus: VerificationStatus.APPROVED,
-					isActive: true,
-					lineGroup: { in: [LineGroup.GO_1, LineGroup.GO_2] },
-				},
-			}),
-		]);
+	const [
+		pendingCount,
+		approvedCount,
+		rejectedCount,
+		activeGroupMembersCount,
+		unsubmittedCount,
+	] = await Promise.all([
+		prisma.user.count({
+			where: {
+				role: Role.BUYER,
+				approvalStatus: BuyerApprovalStatus.PENDING,
+			},
+		}),
+		prisma.user.count({
+			where: {
+				role: Role.BUYER,
+				approvalStatus: BuyerApprovalStatus.APPROVED,
+			},
+		}),
+		prisma.user.count({
+			where: {
+				role: Role.BUYER,
+				approvalStatus: BuyerApprovalStatus.REJECTED,
+			},
+		}),
+		prisma.user.count({
+			where: {
+				role: Role.BUYER,
+				approvalStatus: BuyerApprovalStatus.APPROVED,
+				isActive: true,
+				lineGroup: { in: [LineGroup.GO_1, LineGroup.GO_2] },
+			},
+		}),
+		prisma.user.count({
+			where: {
+				role: Role.BUYER,
+				approvalStatus: BuyerApprovalStatus.UNSUBMITTED,
+			},
+		}),
+	]);
 
-	const totalAll = pendingCount + approvedCount + rejectedCount;
+	const totalAll =
+		pendingCount + approvedCount + rejectedCount + (unsubmittedCount ?? 0);
 
 	return {
 		menungguPersetujuan: {
@@ -73,6 +94,7 @@ export async function getBuyerApprovalStats() {
 			count: activeGroupMembersCount,
 		},
 		tabCounts: {
+			unsubmitted: unsubmittedCount ?? 0,
 			pending: pendingCount,
 			approved: approvedCount,
 			rejected: rejectedCount,
@@ -96,6 +118,7 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 		andConditions.push({
 			OR: [
 				{ name: { contains: query.search, mode: "insensitive" } },
+				{ dnLine: { contains: query.search, mode: "insensitive" } },
 				{ idLine: { contains: query.search, mode: "insensitive" } },
 				{ email: { contains: query.search, mode: "insensitive" } },
 			],
@@ -130,6 +153,70 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 	};
 }
 
+export async function getBuyerApprovalById(buyerId: string) {
+	const buyer = await prisma.user.findFirst({
+		where: { id: buyerId, role: Role.BUYER },
+		select: buyerApprovalSelect,
+	});
+
+	if (!buyer) {
+		throw AppError.notFound("Akun buyer tidak ditemukan");
+	}
+
+	return {
+		...buyer,
+		waktuPengajuan: buyer.approvalSubmittedAt ?? buyer.createdAt,
+	};
+}
+
+async function notifyBuyerApprovalOutcome(buyer: {
+	id: string;
+	name: string;
+	dnLine?: string | null;
+	lineGroup?: LineGroup | null;
+	approvalStatus: BuyerApprovalStatus;
+	approvalRejectReason?: string | null;
+}) {
+	if (typeof prisma.notification?.create !== "function") return;
+
+	const displayName = buyer.dnLine || buyer.name;
+	const groupLabel =
+		buyer.lineGroup === LineGroup.GO_1
+			? "GO 1"
+			: buyer.lineGroup === LineGroup.GO_2
+				? "GO 2"
+				: "Grup LINE Ceciz";
+
+	if (buyer.approvalStatus === BuyerApprovalStatus.APPROVED) {
+		await prisma.notification.create({
+			data: {
+				buyerId: buyer.id,
+				channel: NotificationChannel.IN_APP,
+				type: NotificationType.BUYER_ACCOUNT_APPROVED,
+				title: "Akun Buyer Disetujui",
+				body: `Selamat datang, ${displayName}! Akunmu di ${groupLabel} sudah disetujui admin. Sekarang kamu bisa masuk ke Dashboard.`,
+				triggeredByEvent: "buyer.approved",
+				referenceId: buyer.id,
+			},
+		});
+	} else if (buyer.approvalStatus === BuyerApprovalStatus.REJECTED) {
+		const reasonText = buyer.approvalRejectReason
+			? ` Alasan: ${buyer.approvalRejectReason}.`
+			: "";
+		await prisma.notification.create({
+			data: {
+				buyerId: buyer.id,
+				channel: NotificationChannel.IN_APP,
+				type: NotificationType.BUYER_ACCOUNT_REJECTED,
+				title: "Pengajuan Akun Ditolak",
+				body: `Pengajuan akunmu ditolak.${reasonText} Silakan perbaiki data DN LINE / ID LINE / Group dan kirim ulang.`,
+				triggeredByEvent: "buyer.rejected",
+				referenceId: buyer.id,
+			},
+		});
+	}
+}
+
 export async function verifyBuyerApproval(
 	buyerId: string,
 	input: VerifyBuyerApprovalInput,
@@ -144,8 +231,8 @@ export async function verifyBuyerApproval(
 		throw AppError.notFound("Akun buyer tidak ditemukan");
 	}
 
-	const isApproved = input.status === VerificationStatus.APPROVED;
-	const isRejected = input.status === VerificationStatus.REJECTED;
+	const isApproved = input.status === BuyerApprovalStatus.APPROVED;
+	const isRejected = input.status === BuyerApprovalStatus.REJECTED;
 
 	const updated = await prisma.user.update({
 		where: { id: buyerId },
@@ -158,6 +245,22 @@ export async function verifyBuyerApproval(
 		select: buyerApprovalSelect,
 	});
 
+	await notifyBuyerApprovalOutcome(updated);
+
+	if (adminId) {
+		await recordAuditLog({
+			userId: adminId,
+			action: isApproved ? AuditAction.APPROVE_BUYER : AuditAction.REJECT_BUYER,
+			targetId: buyerId,
+			reason: isRejected ? (input.rejectReason ?? null) : null,
+			metadata: {
+				dn_line: updated.dnLine ?? null,
+				id_line: updated.idLine ?? null,
+				line_group: updated.lineGroup ?? null,
+			},
+		});
+	}
+
 	return {
 		...updated,
 		waktuPengajuan: updated.approvalSubmittedAt ?? updated.createdAt,
@@ -168,8 +271,8 @@ export async function bulkVerifyBuyerApprovals(
 	input: BulkVerifyBuyerApprovalsInput,
 	adminId?: string,
 ) {
-	const isApproved = input.status === VerificationStatus.APPROVED;
-	const isRejected = input.status === VerificationStatus.REJECTED;
+	const isApproved = input.status === BuyerApprovalStatus.APPROVED;
+	const isRejected = input.status === BuyerApprovalStatus.REJECTED;
 
 	const result = await prisma.user.updateMany({
 		where: {
@@ -186,6 +289,41 @@ export async function bulkVerifyBuyerApprovals(
 
 	if (result.count === 0) {
 		throw AppError.notFound("Tidak ada akun buyer yang ditemukan");
+	}
+
+	if (typeof prisma.user.findMany === "function") {
+		const updatedBuyers = await prisma.user.findMany({
+			where: { id: { in: input.buyerIds }, role: Role.BUYER },
+			select: {
+				id: true,
+				name: true,
+				dnLine: true,
+				idLine: true,
+				lineGroup: true,
+				approvalStatus: true,
+				approvalRejectReason: true,
+			},
+		});
+
+		for (const buyer of updatedBuyers ?? []) {
+			await notifyBuyerApprovalOutcome(buyer);
+			if (adminId) {
+				await recordAuditLog({
+					userId: adminId,
+					action: isApproved
+						? AuditAction.APPROVE_BUYER
+						: AuditAction.REJECT_BUYER,
+					targetId: buyer.id,
+					reason: isRejected ? (input.rejectReason ?? null) : null,
+					metadata: {
+						dn_line: buyer.dnLine ?? null,
+						id_line: buyer.idLine ?? null,
+						line_group: buyer.lineGroup ?? null,
+						bulk: true,
+					},
+				});
+			}
+		}
 	}
 
 	return {

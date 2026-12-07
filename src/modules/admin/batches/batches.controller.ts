@@ -5,6 +5,8 @@ import type {
 	GetAdminUsersQueryInput,
 	GetBatchQueryInput,
 	GetNextBatchNumberQueryInput,
+	ReassignSlotInput,
+	ToggleDoneLabaInput,
 	UpdateBatchInput,
 } from "./batches.schema.js";
 import * as batchesService from "./batches.service.js";
@@ -60,4 +62,22 @@ export async function handleDeleteBatch(req: Request, res: Response) {
 	const id = req.params.id as string;
 	await batchesService.deleteBatch(id);
 	return sendSuccess(res, null);
+}
+
+export async function handleReassignBatchSlot(req: Request, res: Response) {
+	const id = req.params.id as string;
+	const input = req.body as ReassignSlotInput;
+	const result = await batchesService.reassignBatchSlot(
+		id,
+		input,
+		req.user!.id,
+	);
+	return sendSuccess(res, result);
+}
+
+export async function handleToggleDoneLaba(req: Request, res: Response) {
+	const id = req.params.id as string;
+	const { doneLaba } = req.body as ToggleDoneLabaInput;
+	const result = await batchesService.toggleBatchDoneLaba(id, doneLaba);
+	return sendSuccess(res, result);
 }

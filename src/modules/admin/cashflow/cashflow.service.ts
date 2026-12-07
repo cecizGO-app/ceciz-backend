@@ -1,8 +1,13 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { CashflowType, type PaymentMethod } from "@/generated/prisma/enums";
+import {
+	AuditAction,
+	CashflowType,
+	type PaymentMethod,
+} from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/services/audit.service";
 import type {
 	CreateCashflowInput,
 	GetCashflowQuery,
@@ -214,15 +219,29 @@ export async function updateCashflowEntry(
 // 5. Delete
 // ==========================================
 
-export async function deleteCashflowEntry(id: string) {
+export async function deleteCashflowEntry(id: string, adminUserId?: string) {
 	const existing = await prisma.cashflowEntry.findUnique({
 		where: { id },
-		select: { id: true },
+		select: { id: true, description: true, amount: true, type: true },
 	});
 	if (!existing) {
 		throw AppError.notFound("Catatan cashflow tidak ditemukan");
 	}
 
 	await prisma.cashflowEntry.delete({ where: { id } });
+
+	if (adminUserId) {
+		await recordAuditLog({
+			userId: adminUserId,
+			action: AuditAction.DELETE_CASHFLOW,
+			targetId: id,
+			metadata: {
+				description: existing.description,
+				amount: Number(existing.amount),
+				type: existing.type,
+			},
+		});
+	}
+
 	return { id, deleted: true };
 }

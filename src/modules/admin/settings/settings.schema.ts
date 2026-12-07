@@ -42,6 +42,9 @@ export const updateSettingsSchema = z.object({
 	maxStorageDays: emptyStringToUndefined(
 		z.coerce.number().int().positive().optional(),
 	),
+	maxCheckoutDays: emptyStringToUndefined(
+		z.coerce.number().int().positive().optional(),
+	),
 	csContact: emptyStringToUndefined(
 		z.string().trim().max(200).nullable().optional(),
 	),

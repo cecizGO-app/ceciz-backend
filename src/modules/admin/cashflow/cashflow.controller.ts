@@ -38,6 +38,6 @@ export async function handleUpdateCashflowEntry(req: Request, res: Response) {
 
 export async function handleDeleteCashflowEntry(req: Request, res: Response) {
 	const id = req.params.id as string;
-	const result = await cashflowService.deleteCashflowEntry(id);
+	const result = await cashflowService.deleteCashflowEntry(id, req.user?.id);
 	return sendSuccess(res, result);
 }

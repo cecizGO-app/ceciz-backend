@@ -60,6 +60,7 @@ export const createBatchSchema = z.object({
 	rateSeller: optionalPositiveNumber("Rate seller harus bernilai positif"),
 	feeWh: z.coerce.number().nonnegative().nullable().optional(),
 	feeProxy: z.coerce.number().nonnegative().nullable().optional(),
+	tagihanFreebies: z.coerce.number().nonnegative().default(0),
 	adminNyelemId: z.string().trim().nullable().optional(),
 	proxyCoName: z.string().trim().nullable().optional(),
 	status: z.enum(BatchStatus).optional(),
@@ -112,3 +113,17 @@ export const getNextBatchNumberQuerySchema = z.object({
 export type GetNextBatchNumberQueryInput = z.infer<
 	typeof getNextBatchNumberQuerySchema
 >;
+
+export const reassignSlotSchema = z.object({
+	itemId: z.string().trim().min(1, "itemId wajib diisi"),
+	newBuyerId: z.string().trim().min(1, "newBuyerId wajib diisi"),
+	reason: z.string().trim().max(500).optional(),
+});
+
+export type ReassignSlotInput = z.infer<typeof reassignSlotSchema>;
+
+export const toggleDoneLabaSchema = z.object({
+	doneLaba: z.boolean(),
+});
+
+export type ToggleDoneLabaInput = z.infer<typeof toggleDoneLabaSchema>;
