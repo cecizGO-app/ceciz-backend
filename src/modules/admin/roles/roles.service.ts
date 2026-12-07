@@ -1,36 +1,13 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { Role } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
+import { DEFAULT_ROLE_MATRICES } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import type {
 	CreateStaffInput,
 	UpdateRolePermissionsInput,
 	UpdateStaffInput,
 } from "./roles.schema.js";
-
-const DEFAULT_ROLE_MATRICES = [
-	{
-		roleKey: "STAFF",
-		label: "Staff",
-		permissions: {
-			batch: { view: true, create: true, edit: true, delete: false },
-			calculation: { view: true, create: true, edit: true, delete: false },
-			approvalBuyer: { view: true, create: true, edit: true, delete: false },
-			tracking: { view: true, create: true, edit: true, delete: false },
-			paymentVerification: {
-				view: false,
-				create: false,
-				edit: false,
-				delete: false,
-			},
-			tax: { view: false, create: false, edit: false, delete: false },
-			poCo: { view: false, create: false, edit: false, delete: false },
-			cashflow: { view: false, create: false, edit: false, delete: false },
-			reports: { view: false, create: false, edit: false, delete: false },
-			settings: { view: false, create: false, edit: false, delete: false },
-		},
-	},
-];
 
 function formatStaffUser(user: {
 	id: string;

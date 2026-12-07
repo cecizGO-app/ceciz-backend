@@ -9,6 +9,7 @@ export type AuditAction =
 	| "REJECT_PAYMENT"
 	| "WAIVE_PENALTY"
 	| "OPER_SLOT"
+	| "CREATE_CASHFLOW"
 	| "UPDATE_CASHFLOW"
 	| "DELETE_CASHFLOW";
 

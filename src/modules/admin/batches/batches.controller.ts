@@ -12,17 +12,57 @@ import type {
 } from "./batches.schema.js";
 import * as batchesService from "./batches.service.js";
 
+/**
+ * Field kalkulasi internal yang hanya boleh diisi/diubah OWNER (PRD v1.6 RBAC).
+ * Bila dikirim oleh STAFF, field ini di-strip sebelum diteruskan ke service.
+ */
+export const OWNER_ONLY_BATCH_FIELDS = [
+	"labaBersih",
+	"labaKotor",
+	"selisihHarga",
+	"selisihTax",
+	"tagihanPc",
+	"tagihanFreebies",
+	"pemasukanTax",
+	"hargaCoShopee",
+	"hargaTagihanWh",
+] as const;
+
+function stripOwnerOnlyFields<T extends Record<string, unknown>>(
+	input: T,
+	role: string | undefined,
+): T {
+	if (role !== "STAFF") return input;
+	const sanitized = { ...input };
+	for (const field of OWNER_ONLY_BATCH_FIELDS) {
+		delete sanitized[field];
+	}
+	return sanitized;
+}
+
 export async function handleCreateBatch(req: Request, res: Response) {
-	const input = req.body as CreateBatchInput;
+	const input = stripOwnerOnlyFields(
+		req.body as CreateBatchInput,
+		req.user?.role,
+	);
 	const result = await batchesService.createBatch(input);
-	return sendCreated(res, result);
+	return sendCreated(
+		res,
+		batchesService.sanitizeBatchForRole(result, req.user?.role),
+	);
 }
 
 export async function handleUpdateBatch(req: Request, res: Response) {
 	const id = req.params.id as string;
-	const input = req.body as UpdateBatchInput;
+	const input = stripOwnerOnlyFields(
+		req.body as UpdateBatchInput,
+		req.user?.role,
+	);
 	const result = await batchesService.updateBatch(id, input);
-	return sendSuccess(res, result);
+	return sendSuccess(
+		res,
+		batchesService.sanitizeBatchForRole(result, req.user?.role),
+	);
 }
 
 export async function handleGetBatchStats(_req: Request, res: Response) {

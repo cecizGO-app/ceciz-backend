@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
+import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
@@ -23,6 +24,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	handleGetPoAlbumStats,
 );
 
@@ -31,6 +34,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	validate("query", getPoAlbumsQuerySchema),
 	handleGetPoAlbums,
 );
@@ -49,6 +54,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	handleGetPoAlbumById,
 );
 

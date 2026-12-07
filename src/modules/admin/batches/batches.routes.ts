@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
+import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
@@ -108,5 +109,7 @@ batchesRouter.delete(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// RBAC: hapus batch default OWNER-only; STAFF hanya jika diberi izin batch.delete
+	requirePermission("batch", "delete"),
 	handleDeleteBatch,
 );

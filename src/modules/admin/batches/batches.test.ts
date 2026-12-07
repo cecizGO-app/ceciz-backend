@@ -45,7 +45,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const { prisma } = await import("@/lib/prisma");
-const { updateBatch } = await import("./batches.service.js");
+const { createBatch, updateBatch } = await import("./batches.service.js");
 
 describe("batches.schema validation", () => {
 	it("allows hargaAsli = 0 when admin adds empty rows or uses bulk Total PC selector", () => {
@@ -208,5 +208,57 @@ describe("batches.service Buyer–Admin sync", () => {
 		expect(prisma.invoice.delete).toHaveBeenCalledWith({
 			where: { id: "inv-removed" },
 		});
+	});
+
+	it("always uses server-calculated hargaPerBuyer for CH/KR/TH even if client sends custom hargaPerBuyer", async () => {
+		vi.mocked(prisma.batch.findUnique).mockResolvedValue(null);
+		vi.mocked(prisma.setting.findUnique).mockResolvedValue(null);
+		vi.mocked(prisma.user.findUnique).mockResolvedValue({
+			id: "buyer-1",
+		} as never);
+		vi.mocked(prisma.batch.create).mockResolvedValue({
+			id: "batch-new",
+			countryCode: CountryCode.CH,
+			batchNumber: 99,
+			items: [],
+		} as never);
+
+		await createBatch({
+			countryCode: CountryCode.CH,
+			batchNumber: 99,
+			batchDate: new Date("2026-12-01"),
+			title: "Batch CH Server Price",
+			rateHarian: 2250,
+			rateSeller: 2200,
+			shippingFee: 0,
+			feeGo: 10000,
+			feeRekap: 2000,
+			feeNyelem: 2000,
+			items: [
+				{
+					buyerId: "buyer-1",
+					description: "PC Test",
+					hargaAsli: 10,
+					pcs: 1,
+					// Client tries to spoof hargaPerBuyer to 1
+					hargaPerBuyer: 1,
+				},
+			],
+		});
+
+		// Expected server calculation: 10 * 2250 + (10000 + 2000)/1 + 2000 = 36500
+		expect(prisma.batch.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					items: {
+						create: [
+							expect.objectContaining({
+								hargaPerBuyer: 36500,
+							}),
+						],
+					},
+				}),
+			}),
+		);
 	});
 });

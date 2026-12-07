@@ -1,4 +1,9 @@
 import type { Prisma } from "@/generated/prisma/client";
+import {
+	computeLabaDeductions,
+	computeTaxAndLaba,
+	toNumberOrNull,
+} from "@/lib/batchLaba";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import type {
@@ -60,10 +65,11 @@ export async function createWhInvoice(
 		throw AppError.notFound("Batch yang dipilih tidak ditemukan");
 	}
 
-	const batchMap = new Map(batches.map((b) => [b.id, b]));
-
 	const batchPcsList = batches.map((batch) => {
-		const totalPcs = batch.items.reduce((sum, item) => sum + (item.pcs || 1), 0);
+		const totalPcs = batch.items.reduce(
+			(sum, item) => sum + (item.pcs || 1),
+			0,
+		);
 		return {
 			batchId: batch.id,
 			batchCode: `${batch.countryCode}-${String(batch.batchNumber).padStart(3, "0")}`,
@@ -110,45 +116,60 @@ export async function createWhInvoice(
 			},
 		});
 
+		const batchById = new Map(batches.map((b) => [b.id, b]));
+
 		for (const alloc of allocations) {
-			const batch = batchMap.get(alloc.batchId);
-			if (!batch) continue;
+			const batch = batchById.get(alloc.batchId);
+			const data: {
+				tagihanPc: number;
+				hargaTagihanWh?: number | null;
+				selisihTax?: number | null;
+				labaKotor?: number | null;
+				labaBersih?: number | null;
+			} = { tagihanPc: alloc.allocatedAmount };
 
-			const tagihanPc = alloc.allocatedAmount;
-			const hargaTagihanWh = alloc.allocatedAmount;
-			const tagihanFreebies = Number(batch.tagihanFreebies ?? 0);
-			const hargaCoShopee = Number(batch.hargaCoShopee ?? 0);
-			const selisihTax =
-				tagihanPc - (tagihanFreebies + hargaCoShopee + hargaTagihanWh);
+			// PRD v1.6 §6.3: alokasi Tagihan PC ikut me-recalculate kolom turunan
+			// (hargaTagihanWh, selisihTax, labaKotor, labaBersih) bila batch sudah punya data tax/laba.
+			if (batch) {
+				const selisihHarga = toNumberOrNull(batch.selisihHarga);
+				const hasExistingTaxOrLaba =
+					selisihHarga !== null ||
+					batch.labaBersih !== null ||
+					batch.labaKotor !== null ||
+					batch.selisihTax !== null ||
+					batch.tagihanFreebies !== null ||
+					batch.hargaCoShopee !== null ||
+					batch.hargaTagihanWh !== null;
 
-			const selisihHarga =
-				batch.selisihHarga !== null
-					? Number(batch.selisihHarga)
-					: Number(batch.hargaTotal ?? 0) - Number(batch.hargaTfSeller ?? 0);
-
-			const labaKotor = selisihHarga + selisihTax;
-
-			const feeRekap = Number(batch.feeRekap ?? 0);
-			const feeNyelemTotal =
-				batch.countryCode === "JP" || batch.countryCode === "INA"
-					? Number(batch.feeNyelem ?? 0)
-					: batch.items.reduce(
-							(sum, item) =>
-								sum + Number(item.feeNyelem ?? batch.feeNyelem ?? 0) * (item.pcs || 1),
-							0,
-						);
-
-			const labaBersih = labaKotor - feeNyelemTotal - feeRekap;
+				if (hasExistingTaxOrLaba) {
+					const hargaTagihanWh =
+						toNumberOrNull(batch.hargaTagihanWh) ?? alloc.allocatedAmount;
+					const laba = computeTaxAndLaba({
+						selisihHarga,
+						deductions: computeLabaDeductions({
+							countryCode: batch.countryCode,
+							feeNyelem: Number(batch.feeNyelem),
+							feeRekap: Number(batch.feeRekap),
+							items: batch.items.map((item) => ({
+								pcs: item.pcs,
+								feeNyelem: toNumberOrNull(item.feeNyelem),
+							})),
+						}),
+						tagihanPc: alloc.allocatedAmount,
+						tagihanFreebies: toNumberOrNull(batch.tagihanFreebies),
+						hargaCoShopee: toNumberOrNull(batch.hargaCoShopee),
+						hargaTagihanWh,
+					});
+					data.hargaTagihanWh = hargaTagihanWh;
+					data.selisihTax = laba.selisihTax;
+					if (laba.labaKotor !== null) data.labaKotor = laba.labaKotor;
+					if (laba.labaBersih !== null) data.labaBersih = laba.labaBersih;
+				}
+			}
 
 			await tx.batch.update({
 				where: { id: alloc.batchId },
-				data: {
-					tagihanPc,
-					hargaTagihanWh,
-					selisihTax,
-					labaKotor,
-					labaBersih,
-				},
+				data,
 			});
 		}
 

@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { logAudit } from "@/lib/auditLog";
 import { AppError } from "@/lib/errors";
 import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
@@ -26,6 +27,22 @@ export async function handleCreateCashflowEntry(req: Request, res: Response) {
 	if (!userId) throw AppError.unauthorized();
 	const input = req.body as CreateCashflowInput;
 	const result = await cashflowService.createCashflowEntry(input, userId);
+	if (req.user) {
+		await logAudit({
+			action: "CREATE_CASHFLOW",
+			actorId: req.user.id,
+			actorName: req.user.name,
+			actorRole: req.user.role,
+			entityType: "CASHFLOW",
+			entityId: result.id,
+			metadata: {
+				type: result.type,
+				amount: result.amount,
+				category: result.category,
+				description: result.description,
+			},
+		});
+	}
 	return sendCreated(res, result);
 }
 

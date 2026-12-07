@@ -42,7 +42,7 @@ describe("buildMeta", () => {
 	});
 
 	it("totalPages = 1 when total = 0", () => {
-		expect(buildMeta(0, 1, 20)).toMatchObject({ totalPages: 0 });
+		expect(buildMeta(0, 1, 20)).toMatchObject({ totalPages: 1 });
 	});
 
 	it("totalPages = 1 when total equals limit", () => {

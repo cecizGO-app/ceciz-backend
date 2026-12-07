@@ -85,6 +85,20 @@ describe("getProfitReport", () => {
 		expect(res.summary.grossProfit).toBe(200000);
 		expect(res.summary.netProfit).toBe(185400);
 		expect(res.monthlyTrend[0]?.month).toBe("2026-08");
+		expect(prisma.batch.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({ doneLaba: false }),
+			}),
+		);
+	});
+
+	it("includes doneLaba batches when includeDoneLaba=true", async () => {
+		vi.mocked(prisma.batch.findMany).mockResolvedValue([] as never);
+		vi.mocked(prisma.profitPeriod.findMany).mockResolvedValue([] as never);
+
+		await getProfitReport({ includeDoneLaba: true });
+		const call = vi.mocked(prisma.batch.findMany).mock.calls[0]?.[0];
+		expect(call?.where).not.toHaveProperty("doneLaba");
 	});
 });
 

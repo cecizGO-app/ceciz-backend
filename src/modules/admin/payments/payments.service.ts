@@ -231,8 +231,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 		prisma.payment.findMany({
 			where,
 			orderBy: {
-				createdAt:
-					query.status === VerificationStatus.PENDING ? "asc" : "desc",
+				createdAt: query.status === VerificationStatus.PENDING ? "asc" : "desc",
 			},
 			...(skip !== undefined && { skip }),
 			...(take !== undefined && { take }),
@@ -359,7 +358,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 					total,
 					page,
 					limit,
-					totalPages: Math.ceil(total / limit),
+					totalPages: Math.max(1, Math.ceil(total / limit)),
 				}
 			: undefined;
 

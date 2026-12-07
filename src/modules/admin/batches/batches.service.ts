@@ -8,6 +8,11 @@ import {
 	TrackingStatus,
 	VerificationStatus,
 } from "@/generated/prisma/enums";
+import {
+	computeLabaDeductions,
+	computeTaxAndLaba,
+	toNumberOrNull,
+} from "@/lib/batchLaba";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import type {
@@ -258,7 +263,8 @@ function computeBatchCalculations(params: {
 			...item,
 			pcs,
 			feeNyelem: item.feeNyelem ?? null,
-			hargaPerBuyer: item.hargaPerBuyer ?? defaultUnitBuyerIdr,
+			// Dual-layer (PRD v1.6 §6.1): nilai server selalu dipakai, input client diabaikan
+			hargaPerBuyer: defaultUnitBuyerIdr,
 			hargaJualPerBuyer: item.hargaJualPerBuyer ?? null,
 		};
 	});
@@ -522,6 +528,24 @@ export async function createBatch(input: CreateBatchInput) {
 		...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
 	});
 
+	// Kalkulasi internal tax/laba (server-side, PRD v1.6 §6.1 & §6.3)
+	const createLaba = computeTaxAndLaba({
+		selisihHarga: computedSelisihHarga,
+		deductions:
+			computedSelisihHarga !== null && computedLabaBersih !== null
+				? computedSelisihHarga - computedLabaBersih
+				: 0,
+		tagihanPc: input.tagihanPc,
+		tagihanFreebies: input.tagihanFreebies,
+		hargaCoShopee: input.hargaCoShopee,
+		hargaTagihanWh: input.hargaTagihanWh,
+	});
+	const createSelisihTax = createLaba.hasTaxData
+		? createLaba.selisihTax
+		: (input.selisihTax ?? null);
+	const createLabaKotor = createLaba.labaKotor ?? input.labaKotor ?? null;
+	const createLabaBersih = createLaba.labaBersih ?? input.labaBersih ?? null;
+
 	return prisma.$transaction(async (tx) => {
 		const validAdminNyelemId = await resolveAdminNyelemId(
 			tx,
@@ -566,9 +590,9 @@ export async function createBatch(input: CreateBatchInput) {
 				...(input.hargaTagihanWh !== undefined && {
 					hargaTagihanWh: input.hargaTagihanWh,
 				}),
-				...(input.selisihTax !== undefined && { selisihTax: input.selisihTax }),
-				...(input.labaKotor !== undefined && { labaKotor: input.labaKotor }),
-				labaBersih: computedLabaBersih,
+				selisihTax: createSelisihTax,
+				labaKotor: createLabaKotor,
+				labaBersih: createLabaBersih,
 				tracking: {
 					create: {
 						countryCode: input.countryCode,
@@ -777,6 +801,106 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 			});
 		}
 
+		// ===== Kalkulasi internal tax/laba (server-side, PRD v1.6 §6.1 & §6.3) =====
+		const pick = (
+			inputVal: number | null | undefined,
+			existingVal: unknown,
+		): number | null =>
+			inputVal !== undefined ? inputVal : toNumberOrNull(existingVal);
+
+		const nextTagihanPc = pick(input.tagihanPc, existingBatch.tagihanPc);
+		const nextTagihanFreebies = pick(
+			input.tagihanFreebies,
+			existingBatch.tagihanFreebies,
+		);
+		const nextHargaCoShopee = pick(
+			input.hargaCoShopee,
+			existingBatch.hargaCoShopee,
+		);
+		const nextHargaTagihanWh = pick(
+			input.hargaTagihanWh,
+			existingBatch.hargaTagihanWh,
+		);
+		const nextSelisihHarga = computedFields
+			? computedFields.computedSelisihHarga
+			: pick(input.selisihHarga, existingBatch.selisihHarga);
+
+		const shouldRecalcLaba =
+			computedFields !== null ||
+			input.tagihanPc !== undefined ||
+			input.tagihanFreebies !== undefined ||
+			input.hargaCoShopee !== undefined ||
+			input.hargaTagihanWh !== undefined ||
+			input.selisihHarga !== undefined ||
+			input.selisihTax !== undefined ||
+			input.labaKotor !== undefined ||
+			input.labaBersih !== undefined ||
+			input.feeNyelem !== undefined ||
+			input.feeRekap !== undefined;
+
+		let labaData: {
+			selisihTax?: number | null;
+			labaKotor?: number | null;
+			labaBersih?: number | null;
+		} = {};
+		if (shouldRecalcLaba) {
+			let deductions: number;
+			if (
+				computedFields &&
+				computedFields.computedSelisihHarga !== null &&
+				computedFields.computedLabaBersih !== null
+			) {
+				deductions =
+					computedFields.computedSelisihHarga -
+					computedFields.computedLabaBersih;
+			} else {
+				deductions = computeLabaDeductions({
+					countryCode: nextCountryCode,
+					feeNyelem:
+						input.feeNyelem !== undefined
+							? input.feeNyelem
+							: Number(existingBatch.feeNyelem),
+					feeRekap:
+						input.feeRekap !== undefined
+							? input.feeRekap
+							: Number(existingBatch.feeRekap),
+					items: existingBatch.items.map((item) => ({
+						pcs: item.pcs,
+						feeNyelem: toNumberOrNull(item.feeNyelem),
+					})),
+				});
+			}
+
+			const laba = computeTaxAndLaba({
+				selisihHarga: nextSelisihHarga,
+				deductions,
+				tagihanPc: nextTagihanPc,
+				tagihanFreebies: nextTagihanFreebies,
+				hargaCoShopee: nextHargaCoShopee,
+				hargaTagihanWh: nextHargaTagihanWh,
+			});
+
+			// Nilai server selalu dipakai bila bisa dihitung; fallback ke input Owner
+			// hanya bila data dasar (selisih harga) belum tersedia.
+			labaData = {
+				selisihTax: laba.hasTaxData
+					? laba.selisihTax
+					: input.selisihTax !== undefined
+						? input.selisihTax
+						: toNumberOrNull(existingBatch.selisihTax),
+				labaKotor:
+					laba.labaKotor ??
+					(input.labaKotor !== undefined
+						? input.labaKotor
+						: toNumberOrNull(existingBatch.labaKotor)),
+				labaBersih:
+					laba.labaBersih ??
+					(input.labaBersih !== undefined
+						? input.labaBersih
+						: toNumberOrNull(existingBatch.labaBersih)),
+			};
+		}
+
 		const updatedBatch = await tx.batch.update({
 			where: { id },
 			data: {
@@ -854,13 +978,7 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 				...(input.hargaTagihanWh !== undefined && {
 					hargaTagihanWh: input.hargaTagihanWh,
 				}),
-				...(input.selisihTax !== undefined && { selisihTax: input.selisihTax }),
-				...(input.labaKotor !== undefined && { labaKotor: input.labaKotor }),
-				...(input.labaBersih !== undefined
-					? { labaBersih: input.labaBersih }
-					: computedFields
-						? { labaBersih: computedFields.computedLabaBersih }
-						: {}),
+				...labaData,
 			},
 			include: {
 				adminNyelem: {
@@ -875,11 +993,7 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 		});
 
 		if (computedFields) {
-			await syncOrdersForBatch(
-				tx,
-				updatedBatch,
-				computedFields.computedItems,
-			);
+			await syncOrdersForBatch(tx, updatedBatch, computedFields.computedItems);
 		}
 
 		return updatedBatch;
@@ -927,10 +1041,7 @@ export async function getBatchStats() {
 	};
 }
 
-export async function getBatches(
-	query: GetBatchQueryInput,
-	userRole?: Role,
-) {
+export async function getBatches(query: GetBatchQueryInput, userRole?: Role) {
 	const andConditions: Prisma.BatchWhereInput[] = [];
 
 	if (query.countryCode) {
@@ -1047,19 +1158,7 @@ export async function getBatches(
 			totalPcs,
 			totalBuyers: uniqueBuyers,
 		};
-		if (isStaff) {
-			const {
-				labaBersih: _lb,
-				labaKotor: _lk,
-				selisihHarga: _sh,
-				selisihTax: _st,
-				doneLaba: _dl,
-				doneLabaAt: _dla,
-				...sanitized
-			} = base;
-			return sanitized;
-		}
-		return base;
+		return sanitizeBatchForRole(base, isStaff ? Role.STAFF : userRole);
 	});
 
 	const pagination =
@@ -1110,20 +1209,36 @@ export async function getBatchById(id: string, userRole?: Role) {
 		whName: batch.tracking?.whName ?? null,
 	};
 
-	if (userRole === Role.STAFF) {
-		const {
-			labaBersih: _lb,
-			labaKotor: _lk,
-			selisihHarga: _sh,
-			selisihTax: _st,
-			doneLaba: _dl,
-			doneLabaAt: _dla,
-			...sanitized
-		} = result;
-		return sanitized;
-	}
+	return sanitizeBatchForRole(result, userRole);
+}
 
-	return result;
+const STAFF_HIDDEN_BATCH_FIELDS = [
+	"labaBersih",
+	"labaKotor",
+	"selisihHarga",
+	"selisihTax",
+	"tagihanPc",
+	"tagihanFreebies",
+	"pemasukanTax",
+	"hargaCoShopee",
+	"hargaTagihanWh",
+	"doneLaba",
+	"doneLabaAt",
+] as const;
+
+/**
+ * Sembunyikan field kalkulasi internal Owner dari response untuk STAFF.
+ */
+export function sanitizeBatchForRole<T extends object>(
+	batch: T,
+	userRole?: Role | string,
+): T | Omit<T, (typeof STAFF_HIDDEN_BATCH_FIELDS)[number]> {
+	if (userRole !== Role.STAFF) return batch;
+	const sanitized = { ...batch } as Record<string, unknown>;
+	for (const field of STAFF_HIDDEN_BATCH_FIELDS) {
+		delete sanitized[field];
+	}
+	return sanitized as Omit<T, (typeof STAFF_HIDDEN_BATCH_FIELDS)[number]>;
 }
 
 export async function deleteBatch(id: string) {
