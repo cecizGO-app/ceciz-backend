@@ -6,9 +6,10 @@ const emptyStringToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
 
 export const createStaffSchema = z.object({
 	name: z.string().trim().min(1, "Nama wajib diisi").max(100),
-	email: z.string().trim().email("Format email tidak valid"),
-	role: z.enum([Role.OWNER, Role.STAFF]).default(Role.STAFF),
-	staffTitle: emptyStringToUndefined(
+	email: z.string().trim().toLowerCase().email("Format email tidak valid"),
+	role: emptyStringToUndefined(z.enum([Role.OWNER, Role.STAFF]).default(Role.STAFF)),
+	staffTitle: z.preprocess(
+		(val) => (val === "" || val === null ? undefined : val),
 		z.string().trim().max(100).default("Staff"),
 	),
 	isActive: z.boolean().default(true),

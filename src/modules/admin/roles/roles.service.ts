@@ -1,5 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
-import { Role } from "@/generated/prisma/enums";
+import { Role, VerificationStatus } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { DEFAULT_ROLE_MATRICES } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
@@ -62,8 +62,9 @@ export async function getStaffAccounts() {
 }
 
 export async function createStaffAccount(input: CreateStaffInput) {
+	const email = input.email.trim().toLowerCase();
 	const existing = await prisma.user.findUnique({
-		where: { email: input.email },
+		where: { email },
 		select: { id: true },
 	});
 
@@ -75,12 +76,13 @@ export async function createStaffAccount(input: CreateStaffInput) {
 		data: {
 			id: `staff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
 			name: input.name,
-			email: input.email,
+			email,
 			role: input.role,
 			staffTitle: input.role === Role.OWNER ? "Owner" : input.staffTitle,
 			isActive: input.isActive,
 			isOnboarded: true,
 			emailVerified: true,
+			approvalStatus: VerificationStatus.APPROVED,
 		},
 		select: {
 			id: true,

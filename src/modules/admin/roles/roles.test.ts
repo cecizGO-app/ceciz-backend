@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Role } from "@/generated/prisma/enums";
+import { Role, VerificationStatus } from "@/generated/prisma/enums";
+import { createStaffSchema } from "./roles.schema.js";
 
 vi.mock("@/lib/prisma", () => ({
 	prisma: {
@@ -82,12 +83,38 @@ describe("Staff Accounts", () => {
 
 		const created = await createStaffAccount({
 			name: "Salsa",
-			email: "salsa@cecizgo.id",
+			email: "Salsa@CecizGo.id",
 			role: Role.STAFF,
 			staffTitle: "Operations Staff",
 			isActive: true,
 		});
 		expect(created.staffTitle).toBe("Operations Staff");
+		expect(prisma.user.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					email: "salsa@cecizgo.id",
+					emailVerified: true,
+					isOnboarded: true,
+					approvalStatus: VerificationStatus.APPROVED,
+				}),
+			}),
+		);
+	});
+
+	it("normalizes createStaffSchema email and handles empty/null staffTitle", () => {
+		const parsed = createStaffSchema.parse({
+			name: "  Budi  ",
+			email: "  Budi@CecizGo.ID ",
+			role: "",
+			staffTitle: null,
+		});
+		expect(parsed).toEqual({
+			name: "Budi",
+			email: "budi@cecizgo.id",
+			role: Role.STAFF,
+			staffTitle: "Staff",
+			isActive: true,
+		});
 	});
 
 	it("updates staff account and prevents deleting owner or self", async () => {
