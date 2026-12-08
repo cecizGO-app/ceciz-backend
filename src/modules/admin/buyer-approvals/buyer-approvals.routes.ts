@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
+import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
 	handleBulkVerifyBuyerApprovals,
+	handleGetBuyerApprovalById,
 	handleGetBuyerApprovalStats,
 	handleGetBuyerApprovals,
 	handleVerifyBuyerApproval,
@@ -16,19 +18,39 @@ import {
 
 export const buyerApprovalsRouter: Router = Router();
 
-// Summary stats for the 4 top cards & tab counts
-buyerApprovalsRouter.get(
-	"/api/v1/admin/buyer-approvals/stats",
+const approvalViewGuard = [
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	requirePermission("approvalBuyer", "view"),
+];
+const approvalEditGuard = [
+	requireAuth,
+	requireRole(["OWNER", "STAFF"]),
+	requirePermission("approvalBuyer", "edit"),
+];
+
+// Summary stats for the 4 top cards & tab counts (legacy + PRD §5.5 paths)
+buyerApprovalsRouter.get(
+	"/api/v1/admin/buyer-approvals/stats",
+	...approvalViewGuard,
+	handleGetBuyerApprovalStats,
+);
+buyerApprovalsRouter.get(
+	"/api/v1/admin/buyers/requests/stats",
+	...approvalViewGuard,
 	handleGetBuyerApprovalStats,
 );
 
 // Bulk approve / reject buyer accounts
 buyerApprovalsRouter.post(
 	"/api/v1/admin/buyer-approvals/bulk-verify",
-	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	...approvalEditGuard,
+	validate("body", bulkVerifyBuyerApprovalsSchema),
+	handleBulkVerifyBuyerApprovals,
+);
+buyerApprovalsRouter.post(
+	"/api/v1/admin/buyers/bulk-verify",
+	...approvalEditGuard,
 	validate("body", bulkVerifyBuyerApprovalsSchema),
 	handleBulkVerifyBuyerApprovals,
 );
@@ -36,17 +58,39 @@ buyerApprovalsRouter.post(
 // List buyer accounts with status tabs, lineGroup filter, search & pagination
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyer-approvals",
-	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	...approvalViewGuard,
 	validate("query", getBuyerApprovalsQuerySchema),
 	handleGetBuyerApprovals,
+);
+buyerApprovalsRouter.get(
+	"/api/v1/admin/buyers/requests",
+	...approvalViewGuard,
+	validate("query", getBuyerApprovalsQuerySchema),
+	handleGetBuyerApprovals,
+);
+
+// Detail buyer account (PRD §5.5)
+buyerApprovalsRouter.get(
+	"/api/v1/admin/buyer-approvals/:id",
+	...approvalViewGuard,
+	handleGetBuyerApprovalById,
+);
+buyerApprovalsRouter.get(
+	"/api/v1/admin/buyers/:id",
+	...approvalViewGuard,
+	handleGetBuyerApprovalById,
 );
 
 // Approve or reject a single buyer account
 buyerApprovalsRouter.patch(
 	"/api/v1/admin/buyer-approvals/:id/verify",
-	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	...approvalEditGuard,
+	validate("body", verifyBuyerApprovalSchema),
+	handleVerifyBuyerApproval,
+);
+buyerApprovalsRouter.patch(
+	"/api/v1/admin/buyers/:id/verify",
+	...approvalEditGuard,
 	validate("body", verifyBuyerApprovalSchema),
 	handleVerifyBuyerApproval,
 );

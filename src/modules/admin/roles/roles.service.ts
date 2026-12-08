@@ -15,6 +15,7 @@ function formatStaffUser(user: {
 	email: string;
 	role: Role;
 	staffTitle: string | null;
+	modulePermissions?: Prisma.JsonValue | null;
 	isActive: boolean;
 	createdAt: Date;
 	updatedAt: Date;
@@ -47,6 +48,7 @@ export async function getStaffAccounts() {
 			email: true,
 			role: true,
 			staffTitle: true,
+			modulePermissions: true,
 			isActive: true,
 			createdAt: true,
 			updatedAt: true,
@@ -78,6 +80,10 @@ export async function createStaffAccount(input: CreateStaffInput) {
 			email: input.email,
 			role: input.role,
 			staffTitle: input.role === Role.OWNER ? "Owner" : input.staffTitle,
+			...(input.modulePermissions !== undefined && {
+				modulePermissions:
+					input.modulePermissions as unknown as Prisma.InputJsonValue,
+			}),
 			isActive: input.isActive,
 			isOnboarded: true,
 			emailVerified: true,
@@ -88,6 +94,7 @@ export async function createStaffAccount(input: CreateStaffInput) {
 			email: true,
 			role: true,
 			staffTitle: true,
+			modulePermissions: true,
 			isActive: true,
 			createdAt: true,
 			updatedAt: true,
@@ -126,6 +133,10 @@ export async function updateStaffAccount(
 			...(input.name !== undefined && { name: input.name }),
 			...(input.role !== undefined && { role: input.role }),
 			...(input.staffTitle !== undefined && { staffTitle: input.staffTitle }),
+			...(input.modulePermissions !== undefined && {
+				modulePermissions:
+					input.modulePermissions as unknown as Prisma.InputJsonValue,
+			}),
 			...(input.isActive !== undefined && { isActive: input.isActive }),
 		},
 		select: {
@@ -134,6 +145,7 @@ export async function updateStaffAccount(
 			email: true,
 			role: true,
 			staffTitle: true,
+			modulePermissions: true,
 			isActive: true,
 			createdAt: true,
 			updatedAt: true,

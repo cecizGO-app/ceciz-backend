@@ -285,7 +285,7 @@ describe("Buyer Batches & Orders integration", () => {
 
 	it("blocks REJECTED buyer from creating an order", async () => {
 		mockSession();
-		vi.mocked(prisma.user.findUnique).mockResolvedValue({
+		vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
 			isActive: true,
 			approvalStatus: VerificationStatus.REJECTED,
 		} as never);
@@ -299,7 +299,7 @@ describe("Buyer Batches & Orders integration", () => {
 
 	it("blocks PENDING (unapproved) buyer from creating an order", async () => {
 		mockSession();
-		vi.mocked(prisma.user.findUnique).mockResolvedValue({
+		vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
 			isActive: true,
 			approvalStatus: VerificationStatus.PENDING,
 		} as never);
@@ -309,7 +309,7 @@ describe("Buyer Batches & Orders integration", () => {
 			.send({ batch_id: "batch-1", item_qty: 1 });
 
 		expect(res.status).toBe(403);
-		expect(res.body.error.code).toBe("FORBIDDEN");
+		expect(res.body.error.code).toBe("BUYER_ACCOUNT_PENDING");
 	});
 });
 

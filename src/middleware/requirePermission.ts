@@ -14,7 +14,6 @@ export const requirePermission = (
 	const keys = Array.isArray(moduleKeys) ? moduleKeys : [moduleKeys];
 	return async (req: Request, res: Response, next: NextFunction) => {
 		const user = req.user;
-
 		if (!user) {
 			return sendError(
 				res,

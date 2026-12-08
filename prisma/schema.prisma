@@ -58,6 +58,13 @@ enum VerificationStatus {
   REJECTED
 }
 
+enum BuyerApprovalStatus {
+  UNSUBMITTED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum LineGroup {
   GO_1
   GO_2
@@ -87,6 +94,8 @@ enum NotificationChannel {
 }
 
 enum NotificationType {
+  BUYER_ACCOUNT_APPROVED
+  BUYER_ACCOUNT_REJECTED
   INVOICE_NEW
   PAYMENT_REMINDER
   PAYMENT_APPROVED
@@ -95,8 +104,6 @@ enum NotificationType {
   TAX_INVOICE_NEW
   TAX_REMINDER
   CHECKOUT_REMINDER
-  BUYER_ACCOUNT_APPROVED
-  BUYER_ACCOUNT_REJECTED
 }
 
 enum CashflowType {
@@ -129,13 +136,15 @@ model User {
   staffTitle    String?
   contact              String?
   address              String?
+  dnLine               String?
   idLine               String?
   lineGroup            LineGroup?
-  approvalStatus       VerificationStatus @default(PENDING)
+  approvalStatus       BuyerApprovalStatus @default(UNSUBMITTED)
   approvalRejectReason String?
   approvalSubmittedAt  DateTime?
   approvedAt           DateTime?
   approvedBy           String?
+  modulePermissions    Json?
   isOnboarded          Boolean            @default(false)
   isActive             Boolean            @default(true)
   createdAt     DateTime  @default(now())
@@ -364,6 +373,7 @@ model Tracking {
   description     String?
   checkedOut      Boolean        @default(false) // Admin monitoring checklist
   uploadedToAlbum Boolean        @default(false) // Admin monitoring checklist
+  isBilled        Boolean        @default(false) // Admin monitoring checklist 'Tagihan'
   notes           String?
   isArchived      Boolean        @default(false)
   archivedAt      DateTime?

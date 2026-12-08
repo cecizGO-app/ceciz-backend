@@ -70,6 +70,7 @@ function formatSettings(row: {
 			row.taxRateNonPcPerGram !== null ? Number(row.taxRateNonPcPerGram) : null,
 		feeRekapTiers: row.feeRekapTiers,
 		maxStorageDays: row.maxStorageDays,
+		maxCheckoutDays: row.maxStorageDays,
 		csContact: row.csContact,
 		googleFormUrl: row.googleFormUrl,
 		shopeeCheckoutUrl: row.shopeeCheckoutUrl,
@@ -120,6 +121,8 @@ export async function updateSettings(input: UpdateSettingsInput) {
 			}
 		: undefined;
 
+	const resolvedMaxStorageDays = input.maxCheckoutDays ?? input.maxStorageDays;
+
 	const updated = await prisma.setting.update({
 		where: { id: "singleton" },
 		data: {
@@ -150,8 +153,8 @@ export async function updateSettings(input: UpdateSettingsInput) {
 			...(input.feeRekapTiers !== undefined && {
 				feeRekapTiers: input.feeRekapTiers as unknown as Prisma.InputJsonValue,
 			}),
-			...(input.maxStorageDays !== undefined && {
-				maxStorageDays: input.maxStorageDays,
+			...(resolvedMaxStorageDays !== undefined && {
+				maxStorageDays: resolvedMaxStorageDays,
 			}),
 			...(input.csContact !== undefined && { csContact: input.csContact }),
 			...(input.googleFormUrl !== undefined && {
