@@ -7,6 +7,7 @@ import {
 } from "@/generated/prisma/enums";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { sendPushToBuyer } from "@/services/push.service";
 import type {
 	GetTrackingQueryInput,
 	UpdateTrackingInput,
@@ -317,6 +318,13 @@ export async function updateTracking(
 			items: {
 				select: { buyerId: true },
 			},
+			invoices: {
+				select: { buyerId: true },
+			},
+			orders: {
+				where: { orderStatus: { not: "CANCELLED" } },
+				select: { buyerId: true },
+			},
 		},
 	});
 
@@ -330,6 +338,13 @@ export async function updateTracking(
 				where: { id: existingTracking.batchId },
 				include: {
 					items: {
+						select: { buyerId: true },
+					},
+					invoices: {
+						select: { buyerId: true },
+					},
+					orders: {
+						where: { orderStatus: { not: "CANCELLED" } },
 						select: { buyerId: true },
 					},
 				},
@@ -347,6 +362,13 @@ export async function updateTracking(
 				: input.trackingStatus !== undefined
 					? false
 					: undefined;
+
+	let pushTargets: {
+		buyerIds: string[];
+		title: string;
+		body: string;
+		trackingId: string;
+	} | null = null;
 
 	const updatedTracking = await prisma.$transaction(async (tx) => {
 		const existingTracking = await tx.tracking.findUnique({
@@ -405,10 +427,16 @@ export async function updateTracking(
 
 		if (input.trackingStatus && input.trackingStatus !== previousStatus) {
 			const uniqueBuyerIds = Array.from(
-				new Set(batch.items.map((i) => i.buyerId).filter(Boolean)),
+				new Set([
+					...batch.items.map((i) => i.buyerId),
+					...(batch.invoices ?? []).map((i) => i.buyerId),
+					...(batch.orders ?? []).map((o) => o.buyerId),
+				].filter(Boolean)),
 			);
 			const batchCode = `${batch.countryCode}-${String(batch.batchNumber).padStart(3, "0")}`;
 			const statusLabel = TRACKING_STATUS_LABELS[input.trackingStatus];
+			const title = "Update Status Pengiriman";
+			const body = `Status pengiriman batch ${batchCode} (${batch.title}) diperbarui menjadi: ${statusLabel}.`;
 
 			for (const buyerId of uniqueBuyerIds) {
 				await tx.notification.create({
@@ -416,17 +444,41 @@ export async function updateTracking(
 						buyerId,
 						channel: NotificationChannel.IN_APP,
 						type: NotificationType.TRACKING_UPDATE,
-						title: "Update Status Pengiriman",
-						body: `Status pengiriman batch ${batchCode} (${batch.title}) diperbarui menjadi: ${statusLabel}.`,
+						title,
+						body,
 						triggeredByEvent: "TRACKING_UPDATED",
 						referenceId: record.id,
 					},
 				});
 			}
+
+			pushTargets = {
+				buyerIds: uniqueBuyerIds,
+				title,
+				body,
+				trackingId: record.id,
+			};
 		}
 
 		return record;
 	});
+
+	if (pushTargets) {
+		const { buyerIds, title, body, trackingId } = pushTargets as {
+			buyerIds: string[];
+			title: string;
+			body: string;
+			trackingId: string;
+		};
+		for (const buyerId of buyerIds) {
+			void sendPushToBuyer(buyerId, {
+				title,
+				body,
+				url: `/tracking/${trackingId}`,
+				tag: `tracking-${trackingId}`,
+			});
+		}
+	}
 
 	return updatedTracking;
 }
