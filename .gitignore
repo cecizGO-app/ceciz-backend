@@ -11,3 +11,7 @@ dist
 .cursor/
 .devin/
 .windsurf/
+
+# Cypress generated artifacts
+cypress/videos/
+cypress/screenshots/
