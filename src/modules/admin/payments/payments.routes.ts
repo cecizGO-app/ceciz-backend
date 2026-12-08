@@ -28,7 +28,7 @@ export const paymentsRouter: Router = Router();
 paymentsRouter.get(
 	"/api/v1/admin/payments/batch-options",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetPaymentBatchOptions,
 );
 
@@ -36,7 +36,7 @@ paymentsRouter.get(
 paymentsRouter.get(
 	"/api/v1/admin/payments/invoice-lookup",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", invoiceLookupQuerySchema),
 	handleLookupInvoice,
 );
@@ -53,7 +53,7 @@ paymentsRouter.post(
 paymentsRouter.get(
 	"/api/v1/admin/payments/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetPaymentStats,
 );
 
@@ -61,7 +61,7 @@ paymentsRouter.get(
 paymentsRouter.post(
 	"/api/v1/admin/payments/bulk-verify",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", bulkVerifyPaymentSchema),
 	handleBulkVerifyPayments,
 );
@@ -70,7 +70,7 @@ paymentsRouter.post(
 paymentsRouter.post(
 	"/api/v1/admin/payments",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", createPaymentSchema),
 	handleCreatePayment,
 );
@@ -79,7 +79,7 @@ paymentsRouter.post(
 paymentsRouter.get(
 	"/api/v1/admin/payments",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("query", getPaymentQuerySchema),
 	handleGetPayments,
 );
@@ -88,7 +88,7 @@ paymentsRouter.get(
 paymentsRouter.get(
 	"/api/v1/admin/payments/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetPaymentById,
 );
 
@@ -96,7 +96,7 @@ paymentsRouter.get(
 paymentsRouter.patch(
 	"/api/v1/admin/payments/:id/verify",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", verifyPaymentSchema),
 	handleVerifyPayment,
 );

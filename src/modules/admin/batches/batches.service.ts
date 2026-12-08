@@ -1,6 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
-	AuditAction,
 	BatchStatus,
 	CountryCode,
 	InvoiceStatus,
@@ -11,9 +10,13 @@ import {
 	TrackingStatus,
 	VerificationStatus,
 } from "@/generated/prisma/enums";
+import {
+	computeLabaDeductions,
+	computeTaxAndLaba,
+	toNumberOrNull,
+} from "@/lib/batchLaba";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { recordAuditLog } from "@/services/audit.service";
 import type {
 	BatchItemInput,
 	CreateBatchInput,
@@ -69,12 +72,13 @@ export function calculateTieredFeeRekap(
 			(tier.max_pcs === null || totalPcs <= tier.max_pcs),
 	);
 	if (matched) return matched.fee;
-	if (customTiers && customTiers.length > 0) {
-		return tiers[tiers.length - 1]?.fee ?? 0;
+	const lastTier = tiers[tiers.length - 1];
+	if (lastTier && lastTier.max_pcs !== null && totalPcs > lastTier.max_pcs) {
+		// Untuk > max_pcs (default 60 pcs), gunakan kelipatan +Rp4.000 tiap 5 pcs
+		const extraBlocks = Math.ceil((totalPcs - lastTier.max_pcs) / 5);
+		return lastTier.fee + extraBlocks * 4000;
 	}
-	// Untuk > 60 pcs pada default tier, gunakan kelipatan +Rp4.000 tiap 5 pcs di atas 60
-	const extraBlocks = Math.ceil((totalPcs - 60) / 5);
-	return 41000 + extraBlocks * 4000;
+	return lastTier?.fee ?? 0;
 }
 
 async function getBatchSettingDefaults() {
@@ -166,22 +170,22 @@ function computeBatchCalculations(params: {
 
 	// 3. Perhitungan Harga Bersih per Buyer & Ringkasan Finansial per Negara
 	if (countryCode === CountryCode.JP) {
-		// Kasus 4: Jepang (JP) -> Harga jual manual oleh admin, Fee Nyelem flat total 1 batch
+		// Kasus 4: Jepang (JP) -> Harga jual manual oleh admin (bisa null jika belum diisi), Fee Nyelem flat total 1 batch
 		const computedItems = items.map((item) => {
 			const pcs = item.pcs || 1;
-			const manualPrice = item.hargaJualPerBuyer ?? item.hargaPerBuyer ?? null;
+			const manualPrice =
+				item.hargaJualPerBuyer !== undefined ? item.hargaJualPerBuyer : null;
 			return {
 				...item,
 				pcs,
 				feeNyelem: item.feeNyelem ?? null,
-				hargaPerBuyer: item.hargaPerBuyer ?? manualPrice,
+				hargaPerBuyer: manualPrice,
 				hargaJualPerBuyer: manualPrice,
 			};
 		});
 
 		const computedHargaTotal = computedItems.reduce(
-			(sum, item) =>
-				sum + (item.hargaJualPerBuyer ?? item.hargaPerBuyer ?? 0) * item.pcs,
+			(sum, item) => sum + (item.hargaJualPerBuyer ?? 0) * item.pcs,
 			0,
 		);
 		const computedSelisihHarga = computedHargaTotal - computedHargaTfSeller;
@@ -190,6 +194,7 @@ function computeBatchCalculations(params: {
 
 		return {
 			resolvedFeeRekap,
+			resolvedFeeNyelem: feeNyelem,
 			computedItems,
 			computedHargaTotal: items.length > 0 ? computedHargaTotal : null,
 			computedHargaTfSeller: items.length > 0 ? computedHargaTfSeller : null,
@@ -200,8 +205,13 @@ function computeBatchCalculations(params: {
 
 	if (countryCode === CountryCode.INA) {
 		// Kasus 5: Indonesia (INA) -> Tagihan Buyer = Harga Asli + Fee GO per pc
+		// feeNyelem pakai nominal total batch (default 13 tier)
 		const resolvedFeeGoTotal = feeGo > 0 ? feeGo : 2000 * totalPcs;
 		const feeGoPerPc = totalPcs > 0 ? resolvedFeeGoTotal / totalPcs : 2000;
+		const resolvedFeeNyelem =
+			feeNyelem > 0
+				? feeNyelem
+				: calculateTieredFeeRekap(totalPcs, feeRekapTiersConfig);
 
 		const computedItems = items.map((item) => {
 			const pcs = item.pcs || 1;
@@ -210,7 +220,7 @@ function computeBatchCalculations(params: {
 				...item,
 				pcs,
 				feeNyelem: item.feeNyelem ?? null,
-				hargaPerBuyer: item.hargaPerBuyer ?? defaultUnitBuyerIdr,
+				hargaPerBuyer: defaultUnitBuyerIdr,
 				hargaJualPerBuyer: item.hargaJualPerBuyer ?? null,
 			};
 		});
@@ -221,10 +231,11 @@ function computeBatchCalculations(params: {
 		);
 		const computedSelisihHarga = computedHargaTotal - computedHargaTfSeller;
 		const computedLabaBersih =
-			computedSelisihHarga - feeNyelem - resolvedFeeRekap - tagihanFreebies;
+			computedSelisihHarga - resolvedFeeNyelem - resolvedFeeRekap;
 
 		return {
 			resolvedFeeRekap,
+			resolvedFeeNyelem,
 			computedItems,
 			computedHargaTotal: items.length > 0 ? computedHargaTotal : null,
 			computedHargaTfSeller: items.length > 0 ? computedHargaTfSeller : null,
@@ -256,7 +267,8 @@ function computeBatchCalculations(params: {
 			...item,
 			pcs,
 			feeNyelem: item.feeNyelem ?? null,
-			hargaPerBuyer: item.hargaPerBuyer ?? defaultUnitBuyerIdr,
+			// Dual-layer (PRD v1.6 §6.1): nilai server selalu dipakai, input client diabaikan
+			hargaPerBuyer: defaultUnitBuyerIdr,
 			hargaJualPerBuyer: item.hargaJualPerBuyer ?? null,
 		};
 	});
@@ -271,6 +283,7 @@ function computeBatchCalculations(params: {
 
 	return {
 		resolvedFeeRekap,
+		resolvedFeeNyelem: feeNyelem,
 		computedItems,
 		computedHargaTotal: items.length > 0 ? computedHargaTotal : null,
 		computedHargaTfSeller: items.length > 0 ? computedHargaTfSeller : null,
@@ -561,6 +574,7 @@ export async function createBatch(input: CreateBatchInput) {
 
 	const {
 		resolvedFeeRekap,
+		resolvedFeeNyelem,
 		computedItems,
 		computedHargaTotal,
 		computedHargaTfSeller,
@@ -582,6 +596,24 @@ export async function createBatch(input: CreateBatchInput) {
 		...(feeRekapTiers && { feeRekapTiersConfig: feeRekapTiers }),
 	});
 
+	// Kalkulasi internal tax/laba (server-side, PRD v1.6 §6.1 & §6.3)
+	const createLaba = computeTaxAndLaba({
+		selisihHarga: computedSelisihHarga,
+		deductions:
+			computedSelisihHarga !== null && computedLabaBersih !== null
+				? computedSelisihHarga - computedLabaBersih
+				: 0,
+		tagihanPc: input.tagihanPc,
+		tagihanFreebies: input.tagihanFreebies,
+		hargaCoShopee: input.hargaCoShopee,
+		hargaTagihanWh: input.hargaTagihanWh,
+	});
+	const createSelisihTax = createLaba.hasTaxData
+		? createLaba.selisihTax
+		: (input.selisihTax ?? null);
+	const createLabaKotor = createLaba.labaKotor ?? input.labaKotor ?? null;
+	const createLabaBersih = createLaba.labaBersih ?? input.labaBersih ?? null;
+
 	return prisma.$transaction(async (tx) => {
 		const validAdminNyelemId = await resolveAdminNyelemId(
 			tx,
@@ -602,7 +634,7 @@ export async function createBatch(input: CreateBatchInput) {
 				shippingFee: input.shippingFee ?? null,
 				feeGo: input.feeGo,
 				feeRekap: resolvedFeeRekap,
-				feeNyelem: input.feeNyelem,
+				feeNyelem: resolvedFeeNyelem,
 				rateHarian: input.rateHarian ?? null,
 				rateSeller: input.rateSeller ?? null,
 				feeWh: input.feeWh ?? null,
@@ -611,10 +643,25 @@ export async function createBatch(input: CreateBatchInput) {
 				adminNyelemId: validAdminNyelemId,
 				proxyCoName: input.proxyCoName ?? null,
 				status: input.status ?? BatchStatus.OPEN,
-				hargaTotal: input.hargaTotal ?? computedHargaTotal,
-				hargaTfSeller: input.hargaTfSeller ?? computedHargaTfSeller,
-				selisihHarga: input.selisihHarga ?? computedSelisihHarga,
-				labaBersih: input.labaBersih ?? computedLabaBersih,
+				hargaTotal: computedHargaTotal,
+				hargaTfSeller: computedHargaTfSeller,
+				selisihHarga: computedSelisihHarga,
+				...(input.pemasukanTax !== undefined && {
+					pemasukanTax: input.pemasukanTax,
+				}),
+				...(input.tagihanPc !== undefined && { tagihanPc: input.tagihanPc }),
+				...(input.tagihanFreebies !== undefined && {
+					tagihanFreebies: input.tagihanFreebies,
+				}),
+				...(input.hargaCoShopee !== undefined && {
+					hargaCoShopee: input.hargaCoShopee,
+				}),
+				...(input.hargaTagihanWh !== undefined && {
+					hargaTagihanWh: input.hargaTagihanWh,
+				}),
+				selisihTax: createSelisihTax,
+				labaKotor: createLabaKotor,
+				labaBersih: createLabaBersih,
 				tracking: {
 					create: {
 						countryCode: input.countryCode,
@@ -778,7 +825,7 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 						? input.feeNyelem
 						: Number(existingBatch.feeNyelem),
 				tagihanFreebies:
-					input.tagihanFreebies !== undefined
+					input.tagihanFreebies !== undefined && input.tagihanFreebies !== null
 						? input.tagihanFreebies
 						: Number(existingBatch.tagihanFreebies ?? 0),
 				items: itemsForCalculation,
@@ -827,6 +874,106 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 			});
 		}
 
+		// ===== Kalkulasi internal tax/laba (server-side, PRD v1.6 §6.1 & §6.3) =====
+		const pick = (
+			inputVal: number | null | undefined,
+			existingVal: unknown,
+		): number | null =>
+			inputVal !== undefined ? inputVal : toNumberOrNull(existingVal);
+
+		const nextTagihanPc = pick(input.tagihanPc, existingBatch.tagihanPc);
+		const nextTagihanFreebies = pick(
+			input.tagihanFreebies,
+			existingBatch.tagihanFreebies,
+		);
+		const nextHargaCoShopee = pick(
+			input.hargaCoShopee,
+			existingBatch.hargaCoShopee,
+		);
+		const nextHargaTagihanWh = pick(
+			input.hargaTagihanWh,
+			existingBatch.hargaTagihanWh,
+		);
+		const nextSelisihHarga = computedFields
+			? computedFields.computedSelisihHarga
+			: pick(input.selisihHarga, existingBatch.selisihHarga);
+
+		const shouldRecalcLaba =
+			computedFields !== null ||
+			input.tagihanPc !== undefined ||
+			input.tagihanFreebies !== undefined ||
+			input.hargaCoShopee !== undefined ||
+			input.hargaTagihanWh !== undefined ||
+			input.selisihHarga !== undefined ||
+			input.selisihTax !== undefined ||
+			input.labaKotor !== undefined ||
+			input.labaBersih !== undefined ||
+			input.feeNyelem !== undefined ||
+			input.feeRekap !== undefined;
+
+		let labaData: {
+			selisihTax?: number | null;
+			labaKotor?: number | null;
+			labaBersih?: number | null;
+		} = {};
+		if (shouldRecalcLaba) {
+			let deductions: number;
+			if (
+				computedFields &&
+				computedFields.computedSelisihHarga !== null &&
+				computedFields.computedLabaBersih !== null
+			) {
+				deductions =
+					computedFields.computedSelisihHarga -
+					computedFields.computedLabaBersih;
+			} else {
+				deductions = computeLabaDeductions({
+					countryCode: nextCountryCode,
+					feeNyelem:
+						input.feeNyelem !== undefined
+							? input.feeNyelem
+							: Number(existingBatch.feeNyelem),
+					feeRekap:
+						input.feeRekap !== undefined
+							? input.feeRekap
+							: Number(existingBatch.feeRekap),
+					items: existingBatch.items.map((item) => ({
+						pcs: item.pcs,
+						feeNyelem: toNumberOrNull(item.feeNyelem),
+					})),
+				});
+			}
+
+			const laba = computeTaxAndLaba({
+				selisihHarga: nextSelisihHarga,
+				deductions,
+				tagihanPc: nextTagihanPc,
+				tagihanFreebies: nextTagihanFreebies,
+				hargaCoShopee: nextHargaCoShopee,
+				hargaTagihanWh: nextHargaTagihanWh,
+			});
+
+			// Nilai server selalu dipakai bila bisa dihitung; fallback ke input Owner
+			// hanya bila data dasar (selisih harga) belum tersedia.
+			labaData = {
+				selisihTax: laba.hasTaxData
+					? laba.selisihTax
+					: input.selisihTax !== undefined
+						? input.selisihTax
+						: toNumberOrNull(existingBatch.selisihTax),
+				labaKotor:
+					laba.labaKotor ??
+					(input.labaKotor !== undefined
+						? input.labaKotor
+						: toNumberOrNull(existingBatch.labaKotor)),
+				labaBersih:
+					laba.labaBersih ??
+					(input.labaBersih !== undefined
+						? input.labaBersih
+						: toNumberOrNull(existingBatch.labaBersih)),
+			};
+		}
+
 		const updatedBatch = await tx.batch.update({
 			where: { id },
 			data: {
@@ -852,9 +999,11 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 					: input.feeRekap !== undefined
 						? { feeRekap: input.feeRekap }
 						: {}),
-				...(input.feeNyelem !== undefined && {
-					feeNyelem: input.feeNyelem,
-				}),
+				...(computedFields
+					? { feeNyelem: computedFields.resolvedFeeNyelem }
+					: input.feeNyelem !== undefined
+						? { feeNyelem: input.feeNyelem }
+						: {}),
 				...(input.rateHarian !== undefined && {
 					rateHarian: input.rateHarian,
 				}),
@@ -877,26 +1026,35 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 					proxyCoName: input.proxyCoName,
 				}),
 				...(input.status && { status: input.status }),
-				...(input.hargaTotal !== undefined
-					? { hargaTotal: input.hargaTotal }
-					: computedFields
-						? { hargaTotal: computedFields.computedHargaTotal }
+				...(computedFields
+					? { hargaTotal: computedFields.computedHargaTotal }
+					: input.hargaTotal !== undefined
+						? { hargaTotal: input.hargaTotal }
 						: {}),
-				...(input.hargaTfSeller !== undefined
-					? { hargaTfSeller: input.hargaTfSeller }
-					: computedFields
-						? { hargaTfSeller: computedFields.computedHargaTfSeller }
+				...(computedFields
+					? { hargaTfSeller: computedFields.computedHargaTfSeller }
+					: input.hargaTfSeller !== undefined
+						? { hargaTfSeller: input.hargaTfSeller }
 						: {}),
-				...(input.selisihHarga !== undefined
-					? { selisihHarga: input.selisihHarga }
-					: computedFields
-						? { selisihHarga: computedFields.computedSelisihHarga }
+				...(computedFields
+					? { selisihHarga: computedFields.computedSelisihHarga }
+					: input.selisihHarga !== undefined
+						? { selisihHarga: input.selisihHarga }
 						: {}),
-				...(input.labaBersih !== undefined
-					? { labaBersih: input.labaBersih }
-					: computedFields
-						? { labaBersih: computedFields.computedLabaBersih }
-						: {}),
+				...(input.pemasukanTax !== undefined && {
+					pemasukanTax: input.pemasukanTax,
+				}),
+				...(input.tagihanPc !== undefined && { tagihanPc: input.tagihanPc }),
+				...(input.tagihanFreebies !== undefined && {
+					tagihanFreebies: input.tagihanFreebies,
+				}),
+				...(input.hargaCoShopee !== undefined && {
+					hargaCoShopee: input.hargaCoShopee,
+				}),
+				...(input.hargaTagihanWh !== undefined && {
+					hargaTagihanWh: input.hargaTagihanWh,
+				}),
+				...labaData,
 			},
 			include: {
 				adminNyelem: {
@@ -911,11 +1069,7 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 		});
 
 		if (computedFields) {
-			await syncOrdersForBatch(
-				tx,
-				updatedBatch,
-				computedFields.computedItems,
-			);
+			await syncOrdersForBatch(tx, updatedBatch, computedFields.computedItems);
 		}
 
 		return updatedBatch;
@@ -963,7 +1117,7 @@ export async function getBatchStats() {
 	};
 }
 
-export async function getBatches(query: GetBatchQueryInput) {
+export async function getBatches(query: GetBatchQueryInput, userRole?: Role) {
 	const andConditions: Prisma.BatchWhereInput[] = [];
 
 	if (query.countryCode) {
@@ -1065,6 +1219,7 @@ export async function getBatches(query: GetBatchQueryInput) {
 		page && limit ? prisma.batch.count({ where }) : Promise.resolve(undefined),
 	]);
 
+	const isStaff = userRole === Role.STAFF;
 	const data = batches.map((batch) => {
 		const totalPcs = batch.items.reduce(
 			(sum, item) => sum + (item.pcs || 1),
@@ -1073,12 +1228,13 @@ export async function getBatches(query: GetBatchQueryInput) {
 		const uniqueBuyers = new Set(
 			batch.items.map((i) => i.buyerId).filter(Boolean),
 		).size;
-		return {
+		const base = {
 			...batch,
 			whName: batch.tracking?.whName ?? null,
 			totalPcs,
 			totalBuyers: uniqueBuyers,
 		};
+		return sanitizeBatchForRole(base, isStaff ? Role.STAFF : userRole);
 	});
 
 	const pagination =
@@ -1094,7 +1250,7 @@ export async function getBatches(query: GetBatchQueryInput) {
 	return { data, pagination };
 }
 
-export async function getBatchById(id: string) {
+export async function getBatchById(id: string, userRole?: Role) {
 	const batch = await prisma.batch.findUnique({
 		where: { id },
 		include: {
@@ -1124,10 +1280,41 @@ export async function getBatchById(id: string) {
 
 	if (!batch) throw AppError.notFound("Batch tidak ditemukan");
 
-	return {
+	const result = {
 		...batch,
 		whName: batch.tracking?.whName ?? null,
 	};
+
+	return sanitizeBatchForRole(result, userRole);
+}
+
+const STAFF_HIDDEN_BATCH_FIELDS = [
+	"labaBersih",
+	"labaKotor",
+	"selisihHarga",
+	"selisihTax",
+	"tagihanPc",
+	"tagihanFreebies",
+	"pemasukanTax",
+	"hargaCoShopee",
+	"hargaTagihanWh",
+	"doneLaba",
+	"doneLabaAt",
+] as const;
+
+/**
+ * Sembunyikan field kalkulasi internal Owner dari response untuk STAFF.
+ */
+export function sanitizeBatchForRole<T extends object>(
+	batch: T,
+	userRole?: Role | string,
+): T | Omit<T, (typeof STAFF_HIDDEN_BATCH_FIELDS)[number]> {
+	if (userRole !== Role.STAFF) return batch;
+	const sanitized = { ...batch } as Record<string, unknown>;
+	for (const field of STAFF_HIDDEN_BATCH_FIELDS) {
+		delete sanitized[field];
+	}
+	return sanitized as Omit<T, (typeof STAFF_HIDDEN_BATCH_FIELDS)[number]>;
 }
 
 export async function deleteBatch(id: string) {
@@ -1166,6 +1353,9 @@ export async function getAdminUsers(query: GetAdminUsersQueryInput) {
 		where: {
 			isActive: true,
 			...(query.role && { role: query.role }),
+			...(query.role === Role.BUYER && {
+				approvalStatus: VerificationStatus.APPROVED,
+			}),
 			...(query.search && {
 				OR: [
 					{ name: { contains: query.search, mode: "insensitive" } },
@@ -1207,7 +1397,11 @@ export async function getNextBatchNumber(countryCode: CountryCode) {
 export async function getBatchFormOptions() {
 	const [buyers, admins, settings, lastBatches] = await Promise.all([
 		prisma.user.findMany({
-			where: { isActive: true, role: Role.BUYER },
+			where: {
+				isActive: true,
+				role: Role.BUYER,
+				approvalStatus: VerificationStatus.APPROVED,
+			},
 			orderBy: { name: "asc" },
 			select: {
 				id: true,
@@ -1261,234 +1455,74 @@ export async function getBatchFormOptions() {
 	};
 }
 
-/**
- * PRD Gabungan v1.4 §5.4 & §5.5: Oper Slot (Reassign kepemilikan item ke buyer lain).
- * Tetap editable walau status pembayaran PAID; tercatat di AuditLog; TIDAK mengirim notifikasi ke buyer.
- */
 export async function reassignBatchSlot(
 	batchId: string,
 	input: ReassignSlotInput,
-	adminId: string,
 ) {
+	const batch = await prisma.batch.findUnique({
+		where: { id: batchId },
+		include: { items: true },
+	});
+	if (!batch) {
+		throw AppError.notFound("Batch tidak ditemukan");
+	}
+
+	const targetItem = batch.items.find((item) => item.id === input.batchItemId);
+	if (!targetItem) {
+		throw AppError.notFound("Item slot tidak ditemukan pada batch ini");
+	}
+
+	const newBuyer = await prisma.user.findUnique({
+		where: { id: input.newBuyerId },
+		select: { id: true, name: true, role: true },
+	});
+	if (!newBuyer || newBuyer.role !== Role.BUYER) {
+		throw AppError.notFound("Buyer tujuan tidak ditemukan");
+	}
+
+	const previousBuyerId = targetItem.buyerId;
+
 	return prisma.$transaction(async (tx) => {
-		const batch = await tx.batch.findUnique({
-			where: { id: batchId },
-			include: { items: true },
-		});
-		if (!batch) {
-			throw AppError.notFound("Batch tidak ditemukan");
-		}
-
-		const targetItem = batch.items.find((i) => i.id === input.itemId);
-		if (!targetItem) {
-			throw AppError.notFound("Item batch tidak ditemukan");
-		}
-
-		const oldBuyerId = targetItem.buyerId;
-		if (oldBuyerId === input.newBuyerId) {
-			throw AppError.badRequest(
-				"Buyer tujuan sama dengan pemilik slot saat ini",
-			);
-		}
-
-		const newBuyer = await tx.user.findFirst({
-			where: { id: input.newBuyerId, role: Role.BUYER },
-			select: { id: true, name: true, dnLine: true, isActive: true },
-		});
-		if (!newBuyer || !newBuyer.isActive) {
-			throw AppError.notFound("Buyer tujuan tidak ditemukan atau tidak aktif");
-		}
-
-		const newBuyerDisplayName = newBuyer.dnLine || newBuyer.name;
-
-		// 1. Reassign BatchItem ownership
 		const updatedItem = await tx.batchItem.update({
 			where: { id: targetItem.id },
 			data: {
 				buyerId: newBuyer.id,
-				buyerName: newBuyerDisplayName,
+				buyerName: newBuyer.name,
 			},
 		});
 
-		// 2. Recompute remaining items for old buyer & updated items for new buyer
-		const allUpdatedItems = batch.items.map((item) =>
-			item.id === targetItem.id
-				? { ...item, buyerId: newBuyer.id, buyerName: newBuyerDisplayName }
-				: item,
-		);
-		const oldBuyerRemaining = allUpdatedItems.filter(
-			(i) => i.buyerId === oldBuyerId,
-		);
-		const newBuyerItems = allUpdatedItems.filter(
-			(i) => i.buyerId === newBuyer.id,
-		);
-
-		const isJp = batch.countryCode === CountryCode.JP;
-		const buildItemDetail = (list: typeof allUpdatedItems) =>
-			list.map((i) => {
-				const raw = isJp ? i.hargaJualPerBuyer : i.hargaPerBuyer;
-				return {
-					item_name: i.description,
-					qty: i.pcs || 1,
-					harga_per_buyer: Math.round(Number(raw ?? 0)),
-				};
-			});
-
-		// 3. Sync Orders for both buyers
-		const oldOrder = await tx.order.findFirst({
-			where: { batchId, buyerId: oldBuyerId },
-		});
-		if (oldOrder) {
-			if (oldBuyerRemaining.length === 0) {
-				await tx.order.update({
-					where: { id: oldOrder.id },
-					data: { orderStatus: OrderStatus.CANCELLED, itemQty: 0 },
-				});
-			} else {
-				const qty = oldBuyerRemaining.reduce((s, i) => s + (i.pcs || 1), 0);
-				await tx.order.update({
-					where: { id: oldOrder.id },
-					data: { itemQty: qty },
-				});
-			}
-		}
-
-		const newBuyerTotalQty = newBuyerItems.reduce(
-			(s, i) => s + (i.pcs || 1),
-			0,
-		);
-		const existingNewOrder = await tx.order.findFirst({
-			where: { batchId, buyerId: newBuyer.id },
-		});
-		if (existingNewOrder) {
-			await tx.order.update({
-				where: { id: existingNewOrder.id },
-				data: {
-					itemQty: newBuyerTotalQty,
-					orderStatus: OrderStatus.CONFIRMED,
-				},
-			});
-		} else {
-			await tx.order.create({
-				data: {
-					batchId,
-					buyerId: newBuyer.id,
-					itemQty: newBuyerTotalQty,
-					orderStatus: OrderStatus.CONFIRMED,
-				},
-			});
-		}
-
-		// 4. Sync Invoices — supports PAID invoices as well (Oper Slot tetap editable walau PAID)
-		const oldInvoice = await tx.invoice.findFirst({
-			where: { batchId, buyerId: oldBuyerId },
-		});
-		const newInvoice = await tx.invoice.findFirst({
-			where: { batchId, buyerId: newBuyer.id },
+		const updatedItems = await tx.batchItem.findMany({
+			where: { batchId },
 		});
 
-		const newDetail = buildItemDetail(newBuyerItems);
-		const newTotal = newDetail.reduce(
-			(s, d) => s + d.harga_per_buyer * d.qty,
-			0,
-		);
-
-		if (oldInvoice && oldBuyerRemaining.length === 0 && !newInvoice) {
-			// Full slot transfer: move invoice directly to new buyer (preserves PAID status & payment records)
-			await tx.invoice.update({
-				where: { id: oldInvoice.id },
-				data: {
-					buyerId: newBuyer.id,
-					itemDetail: newDetail as unknown as Prisma.InputJsonValue,
-					totalAmount: newTotal,
-				},
-			});
-		} else {
-			if (oldInvoice) {
-				if (oldBuyerRemaining.length === 0) {
-					if (oldInvoice.invoiceStatus !== InvoiceStatus.PAID) {
-						await tx.invoice.delete({ where: { id: oldInvoice.id } });
-					}
-				} else {
-					const oldDetail = buildItemDetail(oldBuyerRemaining);
-					const oldTotal = oldDetail.reduce(
-						(s, d) => s + d.harga_per_buyer * d.qty,
-						0,
-					);
-					await tx.invoice.update({
-						where: { id: oldInvoice.id },
-						data: {
-							itemDetail: oldDetail as unknown as Prisma.InputJsonValue,
-							totalAmount: oldTotal,
-						},
-					});
-				}
-			}
-
-			if (newInvoice) {
-				await tx.invoice.update({
-					where: { id: newInvoice.id },
-					data: {
-						itemDetail: newDetail as unknown as Prisma.InputJsonValue,
-						totalAmount: newTotal,
-					},
-				});
-			} else {
-				const setting =
-					typeof tx.setting?.findUnique === "function"
-						? await tx.setting.findUnique({
-								where: { id: "singleton" },
-								select: { deadlineBatchHours: true },
-							})
-						: null;
-				const deadlineHours = setting?.deadlineBatchHours ?? 24;
-				await tx.invoice.create({
-					data: {
-						buyerId: newBuyer.id,
-						batchId,
-						totalAmount: newTotal,
-						itemDetail: newDetail as unknown as Prisma.InputJsonValue,
-						jpHargaJual: isJp && newTotal > 0 ? newTotal : null,
-						invoiceStatus:
-							oldInvoice?.invoiceStatus === InvoiceStatus.PAID
-								? InvoiceStatus.PAID
-								: InvoiceStatus.UNPAID,
-						deadlinePayment:
-							oldInvoice?.deadlinePayment ??
-							new Date(Date.now() + deadlineHours * 60 * 60 * 1000),
-					},
-				});
-			}
-		}
-
-		// 5. Append-only AuditLog (NO buyer notification per PRD v1.4)
-		await recordAuditLog(
-			{
-				userId: adminId,
-				action: AuditAction.OPER_SLOT,
-				targetId: targetItem.id,
-				reason: input.reason ?? null,
-				metadata: {
-					batchId,
-					itemId: targetItem.id,
-					oldBuyerId,
-					newBuyerId: newBuyer.id,
-					previousInvoiceStatus: oldInvoice?.invoiceStatus ?? null,
-				},
-			},
+		await syncOrdersForBatch(
 			tx,
+			{ id: batch.id, countryCode: batch.countryCode },
+			updatedItems.map((item) => ({
+				buyerId: item.buyerId,
+				description: item.description,
+				pcs: item.pcs,
+				hargaPerBuyer:
+					item.hargaPerBuyer !== null ? Number(item.hargaPerBuyer) : null,
+				hargaJualPerBuyer:
+					item.hargaJualPerBuyer !== null
+						? Number(item.hargaJualPerBuyer)
+						: null,
+			})),
 		);
 
 		return {
-			item: updatedItem,
-			oldBuyerId,
+			batchId,
+			batchItemId: updatedItem.id,
+			previousBuyerId,
 			newBuyerId: newBuyer.id,
-			newBuyerName: newBuyerDisplayName,
+			newBuyerName: newBuyer.name,
+			reason: input.reason ?? null,
 		};
 	});
 }
 
-export async function toggleBatchDoneLaba(batchId: string, doneLaba: boolean) {
+export async function toggleDoneLaba(batchId: string, doneLaba: boolean) {
 	const existing = await prisma.batch.findUnique({
 		where: { id: batchId },
 		select: { id: true },
@@ -1510,6 +1544,7 @@ export async function toggleBatchDoneLaba(batchId: string, doneLaba: boolean) {
 			title: true,
 			doneLaba: true,
 			doneLabaAt: true,
+			labaBersih: true,
 		},
 	});
 }

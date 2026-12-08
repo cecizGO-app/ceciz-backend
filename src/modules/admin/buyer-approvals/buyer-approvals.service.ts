@@ -1,16 +1,15 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
-	AuditAction,
 	BuyerApprovalStatus,
 	LineGroup,
 	NotificationChannel,
 	NotificationType,
 	Role,
 } from "@/generated/prisma/enums";
+import { logAudit } from "@/lib/auditLog";
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
-import { recordAuditLog } from "@/services/audit.service";
 import type {
 	BulkVerifyBuyerApprovalsInput,
 	GetBuyerApprovalsQueryInput,
@@ -108,6 +107,9 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 
 	if (query.status) {
 		andConditions.push({ approvalStatus: query.status });
+		if (query.status === BuyerApprovalStatus.PENDING) {
+			andConditions.push({ isOnboarded: true });
+		}
 	}
 
 	if (query.lineGroup) {
@@ -131,12 +133,16 @@ export async function getBuyerApprovals(query: GetBuyerApprovalsQueryInput) {
 		limit: query.limit,
 	});
 
+	const isPendingTab = query.status === BuyerApprovalStatus.PENDING;
+
 	const [total, buyers] = await Promise.all([
 		prisma.user.count({ where }),
 		prisma.user.findMany({
 			where,
 			select: buyerApprovalSelect,
-			orderBy: [{ approvalSubmittedAt: "desc" }, { createdAt: "desc" }],
+			orderBy: isPendingTab
+				? [{ approvalSubmittedAt: "asc" }, { createdAt: "asc" }]
+				: [{ approvalSubmittedAt: "desc" }, { createdAt: "desc" }],
 			skip,
 			take,
 		}),
@@ -248,12 +254,13 @@ export async function verifyBuyerApproval(
 	await notifyBuyerApprovalOutcome(updated);
 
 	if (adminId) {
-		await recordAuditLog({
-			userId: adminId,
-			action: isApproved ? AuditAction.APPROVE_BUYER : AuditAction.REJECT_BUYER,
-			targetId: buyerId,
-			reason: isRejected ? (input.rejectReason ?? null) : null,
+		await logAudit({
+			actorId: adminId,
+			action: isApproved ? "APPROVE_BUYER" : "REJECT_BUYER",
+			entityType: "BUYER",
+			entityId: buyerId,
 			metadata: {
+				reason: isRejected ? (input.rejectReason ?? null) : null,
 				dn_line: updated.dnLine ?? null,
 				id_line: updated.idLine ?? null,
 				line_group: updated.lineGroup ?? null,
@@ -308,14 +315,13 @@ export async function bulkVerifyBuyerApprovals(
 		for (const buyer of updatedBuyers ?? []) {
 			await notifyBuyerApprovalOutcome(buyer);
 			if (adminId) {
-				await recordAuditLog({
-					userId: adminId,
-					action: isApproved
-						? AuditAction.APPROVE_BUYER
-						: AuditAction.REJECT_BUYER,
-					targetId: buyer.id,
-					reason: isRejected ? (input.rejectReason ?? null) : null,
+				await logAudit({
+					actorId: adminId,
+					action: isApproved ? "APPROVE_BUYER" : "REJECT_BUYER",
+					entityType: "BUYER",
+					entityId: buyer.id,
 					metadata: {
+						reason: isRejected ? (input.rejectReason ?? null) : null,
 						dn_line: buyer.dnLine ?? null,
 						id_line: buyer.idLine ?? null,
 						line_group: buyer.lineGroup ?? null,

@@ -22,7 +22,7 @@ trackingRouter.get(
 	"/api/v1/admin/tracking/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canTracking"),
+	requirePermission("tracking", "view"),
 	handleGetTrackingStats,
 );
 
@@ -30,7 +30,7 @@ trackingRouter.get(
 	"/api/v1/admin/tracking",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canTracking"),
+	requirePermission("tracking", "view"),
 	validate("query", getTrackingQuerySchema),
 	handleGetAllTracking,
 );
@@ -40,7 +40,7 @@ trackingRouter.post(
 	"/api/v1/admin/tracking",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canTracking"),
+	requirePermission("tracking", "create"),
 	validate("body", createTrackingSchema),
 	handleCreateTracking,
 );
@@ -49,7 +49,7 @@ trackingRouter.get(
 	"/api/v1/admin/tracking/:batchId",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canTracking"),
+	requirePermission("tracking", "view"),
 	handleGetTrackingByBatchId,
 );
 
@@ -57,7 +57,7 @@ trackingRouter.patch(
 	"/api/v1/admin/tracking/:batchId",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canTracking"),
+	requirePermission("tracking", "edit"),
 	validate("body", updateTrackingSchema),
 	handleUpdateTracking,
 );

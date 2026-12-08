@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
+import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
@@ -18,11 +19,20 @@ import {
 
 export const invoicesRouter: Router = Router();
 
+// Modul permission yang memberi akses baca Rekapan Jajan (invoice) untuk STAFF
+const INVOICE_VIEW_PERMISSION_KEYS = [
+	"rekapanJajan",
+	"invoice",
+	"paymentVerification",
+];
+
 // 1. Stats untuk 4 kartu dashboard invoice
 invoicesRouter.get(
 	"/api/v1/admin/invoices/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only Rekapan Jajan bila punya izin view (PRD v1.6 §3/§6.11)
+	requirePermission(INVOICE_VIEW_PERMISSION_KEYS, "view"),
 	handleGetInvoiceStats,
 );
 
@@ -30,7 +40,7 @@ invoicesRouter.get(
 invoicesRouter.get(
 	"/api/v1/admin/invoices/preview/:batchId",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	handleGetInvoicePreview,
 );
 
@@ -38,7 +48,7 @@ invoicesRouter.get(
 invoicesRouter.post(
 	"/api/v1/admin/invoices/generate",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
+	requireRole(["OWNER"]),
 	validate("body", generateInvoicesSchema),
 	handleGenerateInvoices,
 );
@@ -48,6 +58,8 @@ invoicesRouter.get(
 	"/api/v1/admin/invoices",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only Rekapan Jajan bila punya izin view (PRD v1.6 §3/§6.11)
+	requirePermission(INVOICE_VIEW_PERMISSION_KEYS, "view"),
 	validate("query", getInvoicesAdminQuerySchema),
 	handleGetInvoices,
 );
@@ -57,6 +69,8 @@ invoicesRouter.get(
 	"/api/v1/admin/invoices/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
+	// Staff read-only Rekapan Jajan bila punya izin view (PRD v1.6 §3/§6.11)
+	requirePermission(INVOICE_VIEW_PERMISSION_KEYS, "view"),
 	handleGetInvoiceById,
 );
 

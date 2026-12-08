@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CountryCode } from "@/generated/prisma/enums";
 
-const txMock = {
-	batch: {
-		findMany: vi.fn(),
-		update: vi.fn(),
-	},
+const mockTx = {
 	whInvoice: {
 		create: vi.fn(),
+	},
+	batch: {
+		update: vi.fn(),
 	},
 };
 
@@ -19,102 +19,102 @@ vi.mock("@/lib/prisma", () => ({
 			findMany: vi.fn(),
 			count: vi.fn(),
 		},
-		$transaction: vi.fn((cb: (tx: typeof txMock) => Promise<unknown>) =>
-			cb(txMock),
+		$transaction: vi.fn((cb: (tx: typeof mockTx) => Promise<unknown>) =>
+			cb(mockTx),
 		),
 	},
 }));
 
 const { prisma } = await import("@/lib/prisma");
-const { createWhInvoice, previewWhInvoiceDistribution } = await import(
-	"./wh-invoices.service.js"
-);
+const { createWhInvoice } = await import("./wh-invoices.service.js");
 
 beforeEach(() => {
 	vi.clearAllMocks();
 });
 
-describe("Admin WH Invoices Service (PRD v1.4)", () => {
-	it("previews proportional allocation based on batch pcs", async () => {
-		vi.mocked(prisma.batch.findMany).mockResolvedValueOnce([
+describe("createWhInvoice", () => {
+	it("allocates tagihanPc proportionally and recalculates hargaTagihanWh, selisihTax, labaKotor, and labaBersih", async () => {
+		vi.mocked(prisma.batch.findMany).mockResolvedValue([
 			{
-				id: "b1",
-				countryCode: "CH",
+				id: "batch-ch-1",
+				countryCode: CountryCode.CH,
 				batchNumber: 1,
-				title: "Batch CH 1",
-				tagihanPc: 0,
-				items: [{ pcs: 2 }, { pcs: 1 }],
+				selisihHarga: "300000",
+				hargaTotal: "1000000",
+				hargaTfSeller: "700000",
+				tagihanFreebies: "20000",
+				hargaCoShopee: "10000",
+				feeRekap: "10000",
+				feeNyelem: "2000",
+				items: [{ pcs: 3 }, { pcs: 2 }],
 			},
 			{
-				id: "b2",
-				countryCode: "KR",
-				batchNumber: 2,
-				title: "Batch KR 2",
-				tagihanPc: 10000,
-				items: [{ pcs: 7 }],
+				id: "batch-jp-1",
+				countryCode: CountryCode.JP,
+				batchNumber: 1,
+				selisihHarga: "200000",
+				hargaTotal: "800000",
+				hargaTfSeller: "600000",
+				tagihanFreebies: null,
+				hargaCoShopee: null,
+				feeRekap: "10000",
+				feeNyelem: "15000",
+				items: [{ pcs: 5 }],
 			},
 		] as never);
 
-		const preview = await previewWhInvoiceDistribution({
-			whInvoiceTotal: 100000,
-			coveredBatchIds: ["b1", "b2"],
+		mockTx.whInvoice.create.mockResolvedValue({
+			id: "wh-1",
+			whInvoiceTotal: "200000",
+			invoiceDate: new Date("2026-12-07"),
+			coveredBatchIds: ["batch-ch-1", "batch-jp-1"],
+			allocationDetail: [],
+			notes: null,
+			createdById: "admin-1",
+			createdAt: new Date(),
+			updatedAt: new Date(),
 		});
 
-		expect(preview.totalPcs).toBe(10);
-		expect(preview.allocatedAmount).toEqual({
-			b1: 30000,
-			b2: 70000,
-		});
-	});
-
-	it("creates WhInvoice and auto-updates batch.tagihanPc proportionally", async () => {
-		txMock.batch.findMany.mockResolvedValueOnce([
+		const result = await createWhInvoice(
 			{
-				id: "b1",
-				countryCode: "CH",
-				batchNumber: 1,
-				title: "Batch CH 1",
-				tagihanPc: 5000,
-				items: [{ pcs: 1 }],
+				whInvoiceTotal: 200000,
+				invoiceDate: new Date("2026-12-07"),
+				coveredBatchIds: ["batch-ch-1", "batch-jp-1"],
 			},
-			{
-				id: "b2",
-				countryCode: "CH",
-				batchNumber: 2,
-				title: "Batch CH 2",
-				tagihanPc: null,
-				items: [{ pcs: 3 }],
+			"admin-1",
+		);
+
+		expect(result.whInvoiceTotal).toBe(200000);
+		expect(mockTx.batch.update).toHaveBeenCalledTimes(2);
+
+		// CH-001: 5 pcs / 10 pcs -> allocated = 100000
+		// selisihTax = 100000 - (20000 + 10000 + 100000) = -30000
+		// labaKotor = 300000 + (-30000) = 270000
+		// feeNyelemTotal = 5 * 2000 = 10000, feeRekap = 10000 -> labaBersih = 250000
+		expect(mockTx.batch.update).toHaveBeenNthCalledWith(1, {
+			where: { id: "batch-ch-1" },
+			data: {
+				tagihanPc: 100000,
+				hargaTagihanWh: 100000,
+				selisihTax: -30000,
+				labaKotor: 270000,
+				labaBersih: 250000,
 			},
-		]);
-
-		const now = new Date("2026-12-07T00:00:00Z");
-		txMock.whInvoice.create.mockResolvedValueOnce({
-			id: "wh_1",
-			whInvoiceTotal: 40000,
-			coveredBatchIds: ["b1", "b2"],
-			allocationRatio: { b1: 0.25, b2: 0.75 },
-			allocatedAmount: { b1: 10000, b2: 30000 },
-			invoiceDate: now,
-			notes: "WH Batch Dec",
-			createdAt: now,
-			updatedAt: now,
 		});
 
-		const result = await createWhInvoice({
-			whInvoiceTotal: 40000,
-			coveredBatchIds: ["b1", "b2"],
-			invoiceDate: now,
-			notes: "WH Batch Dec",
-		});
-
-		expect(result.allocatedAmount).toEqual({ b1: 10000, b2: 30000 });
-		expect(txMock.batch.update).toHaveBeenCalledWith({
-			where: { id: "b1" },
-			data: { tagihanPc: 15000 },
-		});
-		expect(txMock.batch.update).toHaveBeenCalledWith({
-			where: { id: "b2" },
-			data: { tagihanPc: 30000 },
+		// JP-001: 5 pcs / 10 pcs -> allocated = 100000
+		// selisihTax = 100000 - (0 + 0 + 100000) = 0
+		// labaKotor = 200000 + 0 = 200000
+		// JP feeNyelem is flat batch fee (15000), feeRekap = 10000 -> labaBersih = 175000
+		expect(mockTx.batch.update).toHaveBeenNthCalledWith(2, {
+			where: { id: "batch-jp-1" },
+			data: {
+				tagihanPc: 100000,
+				hargaTagihanWh: 100000,
+				selisihTax: 0,
+				labaKotor: 200000,
+				labaBersih: 175000,
+			},
 		});
 	});
 });

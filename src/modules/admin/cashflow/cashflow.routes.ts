@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { requireAuth } from "@/middleware/requireAuth";
-import { requirePermission } from "@/middleware/requirePermission";
 import { requireRole } from "@/middleware/requireRole";
 import { validate } from "@/middleware/validate";
 import {
@@ -22,8 +21,7 @@ export const cashflowRouter: Router = Router();
 cashflowRouter.get(
 	"/api/v1/admin/cashflow/stats",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canManageCashflow"),
+	requireRole(["OWNER"]),
 	validate("query", getCashflowStatsQuerySchema),
 	handleGetCashflowStats,
 );
@@ -31,8 +29,7 @@ cashflowRouter.get(
 cashflowRouter.get(
 	"/api/v1/admin/cashflow",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canManageCashflow"),
+	requireRole(["OWNER"]),
 	validate("query", getCashflowQuerySchema),
 	handleGetCashflowEntries,
 );
@@ -40,8 +37,7 @@ cashflowRouter.get(
 cashflowRouter.post(
 	"/api/v1/admin/cashflow",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canManageCashflow"),
+	requireRole(["OWNER"]),
 	validate("body", createCashflowSchema),
 	handleCreateCashflowEntry,
 );
@@ -49,8 +45,7 @@ cashflowRouter.post(
 cashflowRouter.patch(
 	"/api/v1/admin/cashflow/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canManageCashflow"),
+	requireRole(["OWNER"]),
 	validate("body", updateCashflowSchema),
 	handleUpdateCashflowEntry,
 );
@@ -58,7 +53,6 @@ cashflowRouter.patch(
 cashflowRouter.delete(
 	"/api/v1/admin/cashflow/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canManageCashflow"),
+	requireRole(["OWNER"]),
 	handleDeleteCashflowEntry,
 );

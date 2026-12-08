@@ -19,9 +19,7 @@ export const getPoAlbumsQuerySchema = z.object({
 			.enum(["ALL", "NOT_STARTED", "CO_OPEN", "ORDER_SUBMITTED", "COMPLETED"])
 			.optional(),
 	),
-	orderType: emptyStringToUndefined(
-		z.enum(["ALL", "PO_ALBUM", "CO_WEB"]).optional(),
-	),
+	orderType: emptyStringToUndefined(z.enum(["ALL", "PO_ALBUM"]).optional()),
 	country: emptyStringToUndefined(
 		z.enum(["CH", "KR", "TH", "JP", "INA"]).optional(),
 	),

@@ -17,6 +17,7 @@ import type {
 	GetTaxPaymentsAdminQuery,
 	ReleaseTaxInput,
 	ReleaseTaxItemInput,
+	UpdateTaxInvoiceInput,
 	VerifyTaxPaymentInput,
 } from "./tax.schema.js";
 
@@ -206,7 +207,9 @@ export async function getTaxInvoices(query: GetTaxInvoicesAdminQuery) {
 			where,
 			skip,
 			take,
-			orderBy: { createdAt: "desc" },
+			orderBy: {
+				createdAt: query.status === "PENDING" ? "asc" : "desc",
+			},
 			include: {
 				buyer: {
 					select: {
@@ -382,7 +385,11 @@ export async function getTaxInvoiceById(id: string) {
 		taxInvoice.status === TaxInvoiceStatus.PAID
 			? Number(taxInvoice.penaltyAmount)
 			: taxInvoice.deadlinePayment
-				? calcPenalty(taxInvoice.deadlinePayment, penaltyPerDay, false)
+				? calcPenalty(
+						taxInvoice.deadlinePayment,
+						penaltyPerDay,
+						taxInvoice.penaltyWaived,
+					)
 				: Number(taxInvoice.penaltyAmount);
 
 	return {
@@ -398,6 +405,9 @@ export async function getTaxInvoiceById(id: string) {
 		breakdownDetail: breakdown,
 		totalTax: Number(taxInvoice.taxInvoiceTotal),
 		penaltyAmount: runningPenalty,
+		penaltyWaived: taxInvoice.penaltyWaived,
+		penaltyWaivedReason: taxInvoice.penaltyWaivedReason,
+		penaltyWaivedAt: taxInvoice.penaltyWaivedAt,
 		deadlinePayment: taxInvoice.deadlinePayment,
 		maxCheckoutDate: taxInvoice.maxCheckoutDate,
 		status: taxInvoice.status,
@@ -426,13 +436,19 @@ export async function getTaxPreview() {
 
 	const ratePcChThJp = Number(setting?.taxRatePcChThJp ?? 7000);
 	const ratePcKr = Number(setting?.taxRatePcKr ?? 6000);
-	const rateNonPc = Number(setting?.taxRateNonPcPerGram ?? 48000);
+	const rateNonPcPerGram = Number(setting?.taxRateNonPcPerGram ?? 0);
 
-	// 2. Find batches that have arrived at WH INA
+	// 2. Find batches that have arrived at WH INA (including BISA_DI_CO & DONE)
 	const batchesAtWhIna = await prisma.batch.findMany({
 		where: {
 			tracking: {
-				trackingStatus: TrackingStatus.ARRIVED_WH_INA,
+				trackingStatus: {
+					in: [
+						TrackingStatus.ARRIVED_WH_INA,
+						TrackingStatus.BISA_DI_CO,
+						TrackingStatus.DONE,
+					],
+				},
 			},
 		},
 		include: {
@@ -503,8 +519,11 @@ export async function getTaxPreview() {
 			let rateLabel = `Rp ${ratePcChThJp.toLocaleString("id-ID")} / pcs`;
 
 			if (category === "Non-PC") {
-				rate = rateNonPc;
-				rateLabel = "Per berat · 0,8 kg";
+				rate = rateNonPcPerGram;
+				rateLabel =
+					rateNonPcPerGram > 0
+						? `Rp ${rateNonPcPerGram.toLocaleString("id-ID")} / gram`
+						: "Per gram (belum diset)";
 			} else if (batch.countryCode === "INA") {
 				rate = 2000;
 				rateLabel = "Rp 2.000 / pcs";
@@ -516,7 +535,7 @@ export async function getTaxPreview() {
 				rateLabel = `Rp ${ratePcChThJp.toLocaleString("id-ID")} / pcs`;
 			}
 
-			const subtotal = item.pcs * rate;
+			const subtotal = category === "Non-PC" ? 0 : item.pcs * rate;
 			totalEstimatedTax += subtotal;
 			uniqueBuyers.add(item.buyerId);
 			uniqueBatches.add(batch.id);
@@ -574,12 +593,33 @@ export async function releaseTaxInvoices(input: ReleaseTaxInput) {
 		}));
 	}
 
-	// Read settings for default deadlines if not provided
+	// Read settings for default deadlines & Non-PC per gram rate
 	const setting = await prisma.setting.findUnique({
 		where: { id: "singleton" },
 	});
 	const deadlineTaxHours = setting?.deadlineTaxHours ?? 72;
 	const maxStorageDays = setting?.maxStorageDays ?? 60;
+	const rateNonPcPerGram = Number(setting?.taxRateNonPcPerGram ?? 0);
+
+	// Apply itemWeights for Non-PC items if provided
+	if (input.itemWeights && input.itemWeights.length > 0) {
+		const weightMap = new Map(
+			input.itemWeights.map((w) => [w.itemId, w.weightGrams]),
+		);
+		itemsToRelease = itemsToRelease.map((it) => {
+			const weightGrams = weightMap.get(it.itemId);
+			if (weightGrams !== undefined && it.category === "Non-PC") {
+				const rate = rateNonPcPerGram > 0 ? rateNonPcPerGram : it.rateAcuan;
+				return {
+					...it,
+					rateAcuan: rate,
+					rateLabel: `${weightGrams}g × Rp ${rate.toLocaleString("id-ID")}/g`,
+					subtotal: Math.round(weightGrams * rate),
+				};
+			}
+			return it;
+		});
+	}
 
 	const now = new Date();
 	const defaultDeadline = new Date(
@@ -762,7 +802,9 @@ export async function getTaxPayments(query: GetTaxPaymentsAdminQuery) {
 			where,
 			skip,
 			take,
-			orderBy: { createdAt: "desc" },
+			orderBy: {
+				createdAt: query.status === "PENDING" ? "asc" : "desc",
+			},
 			include: {
 				buyer: {
 					select: {
@@ -901,12 +943,13 @@ export async function verifyTaxPayment(
 				select: { penaltyPerDay: true },
 			});
 			const penaltyPerDay = Number(setting?.penaltyPerDay ?? 2000);
+			const verifiedNow = updatedPayment.verifiedAt ?? new Date();
 			const applicablePenalty = existing.taxInvoice.deadlinePayment
 				? calcPenalty(
 						existing.taxInvoice.deadlinePayment,
 						penaltyPerDay,
-						false,
-						existing.paymentDate ?? new Date(),
+						existing.taxInvoice.penaltyWaived ?? false,
+						verifiedNow,
 					)
 				: 0;
 
@@ -1015,5 +1058,84 @@ export async function bulkVerifyTaxPayments(
 		successfulCount: results.filter((r) => r.success).length,
 		failedCount: results.filter((r) => !r.success).length,
 		results,
+	};
+}
+
+export async function waiveTaxInvoicePenalty(
+	id: string,
+	reason: string,
+	adminUserId?: string,
+) {
+	const existing = await prisma.taxInvoice.findUnique({
+		where: { id },
+		select: { id: true },
+	});
+	if (!existing) {
+		throw AppError.notFound("Tagihan tax tidak ditemukan");
+	}
+
+	const updated = await prisma.taxInvoice.update({
+		where: { id },
+		data: {
+			penaltyWaived: true,
+			penaltyWaivedReason: reason,
+			penaltyWaivedAt: new Date(),
+			penaltyWaivedById: adminUserId ?? null,
+			penaltyAmount: 0,
+		},
+	});
+
+	return {
+		id: updated.id,
+		penaltyAmount: Number(updated.penaltyAmount),
+		penaltyWaived: updated.penaltyWaived,
+		penaltyWaivedReason: updated.penaltyWaivedReason,
+		penaltyWaivedAt: updated.penaltyWaivedAt,
+	};
+}
+
+export async function updateTaxInvoice(
+	id: string,
+	input: UpdateTaxInvoiceInput,
+) {
+	const existing = await prisma.taxInvoice.findUnique({
+		where: { id },
+		select: { id: true },
+	});
+	if (!existing) {
+		throw AppError.notFound("Tagihan tax tidak ditemukan");
+	}
+
+	const updated = await prisma.taxInvoice.update({
+		where: { id },
+		data: {
+			...(input.releaseName !== undefined && {
+				releaseName: input.releaseName,
+			}),
+			...(input.releasePeriod !== undefined && {
+				releasePeriod: input.releasePeriod,
+			}),
+			...(input.taxInvoiceTotal !== undefined && {
+				taxInvoiceTotal: input.taxInvoiceTotal,
+			}),
+			...(input.deadlinePayment !== undefined && {
+				deadlinePayment: input.deadlinePayment,
+			}),
+			...(input.maxCheckoutDate !== undefined && {
+				maxCheckoutDate: input.maxCheckoutDate,
+			}),
+			...(input.status !== undefined && {
+				status: input.status as TaxInvoiceStatus,
+			}),
+			...(input.penaltyAmount !== undefined && {
+				penaltyAmount: input.penaltyAmount,
+			}),
+		},
+	});
+
+	return {
+		...updated,
+		taxInvoiceTotal: Number(updated.taxInvoiceTotal),
+		penaltyAmount: Number(updated.penaltyAmount),
 	};
 }

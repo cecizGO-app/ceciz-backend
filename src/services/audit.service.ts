@@ -1,48 +1,30 @@
-import type { AuditAction } from "@/generated/prisma/enums";
-import type { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { AuditAction } from "@/lib/auditLog";
+import { logAudit } from "@/lib/auditLog";
 
 export interface RecordAuditLogInput {
 	userId: string;
 	action: AuditAction;
 	targetId: string;
+	entityType?: string;
 	reason?: string | null;
-	metadata?: Prisma.InputJsonValue;
+	metadata?: Record<string, unknown>;
 }
 
-type AuditLogClient = {
-	auditLog?: {
-		create: (args: {
-			data: {
-				userId: string;
-				action: AuditAction;
-				targetId: string;
-				reason?: string | null;
-				metadata?: Prisma.InputJsonValue;
-			};
-		}) => Promise<unknown>;
-	};
-};
-
 /**
- * Append-only audit log writer (PRD Gabungan v1.4 §5.2 & §7).
- * Supports running inside an existing Prisma transaction or standalone.
+ * Compatibility wrapper around `@/lib/auditLog`.
  */
 export async function recordAuditLog(
 	input: RecordAuditLogInput,
-	client: AuditLogClient = prisma,
+	_client?: unknown,
 ) {
-	if (!client.auditLog || typeof client.auditLog.create !== "function") {
-		return null;
-	}
-
-	return client.auditLog.create({
-		data: {
-			userId: input.userId,
-			action: input.action,
-			targetId: input.targetId,
-			reason: input.reason ?? null,
-			...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+	return logAudit({
+		action: input.action,
+		actorId: input.userId,
+		entityType: input.entityType ?? "RECORD",
+		entityId: input.targetId,
+		metadata: {
+			...(input.reason !== undefined ? { reason: input.reason } : {}),
+			...(input.metadata ?? {}),
 		},
 	});
 }

@@ -8,6 +8,7 @@ import { openApiSpec } from "@/docs/openapi";
 import { auth } from "@/lib/auth";
 import { errorHandler } from "@/middleware/errorHandler";
 import { notFound } from "@/middleware/notFound";
+import { auditLogsRouter as adminAuditLogsRouter } from "@/modules/admin/audit-logs/audit-logs.routes";
 import { batchesRouter as adminBatchesRouter } from "@/modules/admin/batches/batches.routes";
 import { buyerApprovalsRouter as adminBuyerApprovalsRouter } from "@/modules/admin/buyer-approvals/buyer-approvals.routes";
 import { cashflowRouter as adminCashflowRouter } from "@/modules/admin/cashflow/cashflow.routes";
@@ -86,6 +87,7 @@ app.all("/api/auth/*splat", toNodeHandler(auth));
 app.use(express.json({ limit: "1mb" }));
 
 // Admin Routes
+app.use(adminAuditLogsRouter);
 app.use(adminBatchesRouter);
 app.use(adminBuyerApprovalsRouter);
 app.use(adminDashboardRouter);

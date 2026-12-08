@@ -18,34 +18,39 @@ import {
 
 export const buyerApprovalsRouter: Router = Router();
 
-const approvalGuard = [
+const approvalViewGuard = [
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canApproveBuyer"),
+	requirePermission("approvalBuyer", "view"),
+];
+const approvalEditGuard = [
+	requireAuth,
+	requireRole(["OWNER", "STAFF"]),
+	requirePermission("approvalBuyer", "edit"),
 ];
 
 // Summary stats for the 4 top cards & tab counts (legacy + PRD §5.5 paths)
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyer-approvals/stats",
-	...approvalGuard,
+	...approvalViewGuard,
 	handleGetBuyerApprovalStats,
 );
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyers/requests/stats",
-	...approvalGuard,
+	...approvalViewGuard,
 	handleGetBuyerApprovalStats,
 );
 
 // Bulk approve / reject buyer accounts
 buyerApprovalsRouter.post(
 	"/api/v1/admin/buyer-approvals/bulk-verify",
-	...approvalGuard,
+	...approvalEditGuard,
 	validate("body", bulkVerifyBuyerApprovalsSchema),
 	handleBulkVerifyBuyerApprovals,
 );
 buyerApprovalsRouter.post(
 	"/api/v1/admin/buyers/bulk-verify",
-	...approvalGuard,
+	...approvalEditGuard,
 	validate("body", bulkVerifyBuyerApprovalsSchema),
 	handleBulkVerifyBuyerApprovals,
 );
@@ -53,13 +58,13 @@ buyerApprovalsRouter.post(
 // List buyer accounts with status tabs, lineGroup filter, search & pagination
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyer-approvals",
-	...approvalGuard,
+	...approvalViewGuard,
 	validate("query", getBuyerApprovalsQuerySchema),
 	handleGetBuyerApprovals,
 );
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyers/requests",
-	...approvalGuard,
+	...approvalViewGuard,
 	validate("query", getBuyerApprovalsQuerySchema),
 	handleGetBuyerApprovals,
 );
@@ -67,25 +72,25 @@ buyerApprovalsRouter.get(
 // Detail buyer account (PRD §5.5)
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyer-approvals/:id",
-	...approvalGuard,
+	...approvalViewGuard,
 	handleGetBuyerApprovalById,
 );
 buyerApprovalsRouter.get(
 	"/api/v1/admin/buyers/:id",
-	...approvalGuard,
+	...approvalViewGuard,
 	handleGetBuyerApprovalById,
 );
 
 // Approve or reject a single buyer account
 buyerApprovalsRouter.patch(
 	"/api/v1/admin/buyer-approvals/:id/verify",
-	...approvalGuard,
+	...approvalEditGuard,
 	validate("body", verifyBuyerApprovalSchema),
 	handleVerifyBuyerApproval,
 );
 buyerApprovalsRouter.patch(
 	"/api/v1/admin/buyers/:id/verify",
-	...approvalGuard,
+	...approvalEditGuard,
 	validate("body", verifyBuyerApprovalSchema),
 	handleVerifyBuyerApproval,
 );

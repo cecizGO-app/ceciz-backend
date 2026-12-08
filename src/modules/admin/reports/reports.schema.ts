@@ -10,6 +10,12 @@ export const getProfitReportQuerySchema = z.object({
 		z.enum(["CH", "KR", "TH", "JP", "INA"]).optional(),
 	),
 	batchId: emptyStringToUndefined(z.string().trim().optional()),
+	includeDoneLaba: emptyStringToUndefined(
+		z
+			.union([z.boolean(), z.enum(["true", "false"])])
+			.transform((val) => val === true || val === "true")
+			.optional(),
+	),
 });
 
 export type GetProfitReportQuery = z.infer<typeof getProfitReportQuerySchema>;

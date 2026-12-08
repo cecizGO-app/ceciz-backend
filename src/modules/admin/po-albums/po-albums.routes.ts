@@ -24,7 +24,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canReadPoAlbum"),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	handleGetPoAlbumStats,
 );
 
@@ -33,7 +34,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canReadPoAlbum"),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	validate("query", getPoAlbumsQuerySchema),
 	handleGetPoAlbums,
 );
@@ -42,8 +44,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.post(
 	"/api/v1/admin/po-albums",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canWritePoAlbum"),
+	requireRole(["OWNER"]),
 	validate("body", createPoAlbumsSchema),
 	handleCreatePoAlbums,
 );
@@ -53,7 +54,8 @@ poAlbumsRouter.get(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canReadPoAlbum"),
+	// Staff read-only bila punya izin poCo.view (PRD v1.6 §3/§6.7)
+	requirePermission("poCo", "view"),
 	handleGetPoAlbumById,
 );
 
@@ -61,8 +63,7 @@ poAlbumsRouter.get(
 poAlbumsRouter.patch(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canWritePoAlbum"),
+	requireRole(["OWNER"]),
 	validate("body", updatePoAlbumSchema),
 	handleUpdatePoAlbum,
 );
@@ -71,7 +72,6 @@ poAlbumsRouter.patch(
 poAlbumsRouter.delete(
 	"/api/v1/admin/po-albums/:id",
 	requireAuth,
-	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canWritePoAlbum"),
+	requireRole(["OWNER"]),
 	handleDeletePoAlbum,
 );

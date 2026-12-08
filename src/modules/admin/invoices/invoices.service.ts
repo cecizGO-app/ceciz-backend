@@ -1,6 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
-	AuditAction,
 	CountryCode,
 	InvoiceStatus,
 	NotificationChannel,
@@ -859,7 +858,8 @@ export async function waivePenalty(
 	if (adminUserId) {
 		await recordAuditLog({
 			userId: adminUserId,
-			action: AuditAction.WAIVE_PENALTY,
+			action: "WAIVE_PENALTY",
+			entityType: "INVOICE",
 			targetId: id,
 			reason: input.reason,
 			metadata: {

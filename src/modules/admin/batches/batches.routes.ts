@@ -6,23 +6,23 @@ import { validate } from "@/middleware/validate";
 import {
 	handleCreateBatch,
 	handleDeleteBatch,
+	handleDoneLaba,
 	handleGetAdminUsers,
 	handleGetBatchById,
 	handleGetBatches,
 	handleGetBatchFormOptions,
 	handleGetBatchStats,
 	handleGetNextBatchNumber,
-	handleReassignBatchSlot,
-	handleToggleDoneLaba,
+	handleReassignSlot,
 	handleUpdateBatch,
 } from "./batches.controller.js";
 import {
 	createBatchSchema,
+	doneLabaSchema,
 	getAdminUsersQuerySchema,
 	getBatchQuerySchema,
 	getNextBatchNumberQuerySchema,
 	reassignSlotSchema,
-	toggleDoneLabaSchema,
 	updateBatchSchema,
 } from "./batches.schema.js";
 
@@ -40,7 +40,7 @@ batchesRouter.get(
 	"/api/v1/admin/batches/form-options",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchRead"),
+	requirePermission("batch", "view"),
 	handleGetBatchFormOptions,
 );
 
@@ -48,7 +48,7 @@ batchesRouter.get(
 	"/api/v1/admin/batches/next-number",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchRead"),
+	requirePermission("batch", "view"),
 	validate("query", getNextBatchNumberQuerySchema),
 	handleGetNextBatchNumber,
 );
@@ -57,7 +57,7 @@ batchesRouter.post(
 	"/api/v1/admin/batches",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchCreate"),
+	requirePermission("batch", "create"),
 	validate("body", createBatchSchema),
 	handleCreateBatch,
 );
@@ -66,33 +66,32 @@ batchesRouter.get(
 	"/api/v1/admin/batches/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchRead"),
+	requirePermission("batch", "view"),
 	handleGetBatchStats,
 );
 
-// PRD Gabungan v1.4 §5.5: Oper Slot (tetap editable walau status PAID, OWNER only, tanpa notifikasi)
 batchesRouter.patch(
 	"/api/v1/admin/batches/:id/reassign-slot",
 	requireAuth,
-	requireRole(["OWNER"]),
+	requireRole(["OWNER", "STAFF"]),
+	requirePermission("batch", "edit"),
 	validate("body", reassignSlotSchema),
-	handleReassignBatchSlot,
+	handleReassignSlot,
 );
 
-// PRD Gabungan v1.4 §5.2: DONE LABA toggle (OWNER only)
 batchesRouter.patch(
 	"/api/v1/admin/batches/:id/done-laba",
 	requireAuth,
 	requireRole(["OWNER"]),
-	validate("body", toggleDoneLabaSchema),
-	handleToggleDoneLaba,
+	validate("body", doneLabaSchema),
+	handleDoneLaba,
 );
 
 batchesRouter.patch(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchUpdate"),
+	requirePermission("batch", "edit"),
 	validate("body", updateBatchSchema),
 	handleUpdateBatch,
 );
@@ -101,7 +100,7 @@ batchesRouter.get(
 	"/api/v1/admin/batches",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchRead"),
+	requirePermission("batch", "view"),
 	validate("query", getBatchQuerySchema),
 	handleGetBatches,
 );
@@ -110,14 +109,15 @@ batchesRouter.get(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("canBatchRead"),
+	requirePermission("batch", "view"),
 	handleGetBatchById,
 );
 
-// PRD Gabungan v1.4 §3: Staff CRU Batch only — DELETE khusus OWNER
 batchesRouter.delete(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
-	requireRole(["OWNER"]),
+	requireRole(["OWNER", "STAFF"]),
+	// RBAC: hapus batch default OWNER-only; STAFF hanya jika diberi izin batch.delete
+	requirePermission("batch", "delete"),
 	handleDeleteBatch,
 );

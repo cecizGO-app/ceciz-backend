@@ -1,33 +1,25 @@
 import { z } from "zod";
-import { paginationSchema } from "@/lib/pagination";
+
+const emptyStringToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
+	z.preprocess((val) => (val === "" ? undefined : val), schema);
 
 export const createWhInvoiceSchema = z.object({
-	whInvoiceTotal: z.coerce.number().positive("Total tagihan WH harus > 0"),
+	whInvoiceTotal: z.coerce
+		.number()
+		.positive("Total tagihan WH harus lebih dari 0"),
+	invoiceDate: z.coerce.date({ message: "Format tanggal tidak valid" }),
 	coveredBatchIds: z
 		.array(z.string().trim().min(1))
-		.min(1, "Pilih minimal 1 batch yang dicakup tagihan WH"),
-	invoiceDate: z.coerce.date(),
-	notes: z.string().trim().max(500).optional().nullable(),
-});
-
-export const previewWhInvoiceQuerySchema = z.object({
-	whInvoiceTotal: z.coerce.number().positive("Total tagihan WH harus > 0"),
-	coveredBatchIds: z
-		.string()
-		.trim()
-		.min(1)
-		.transform((val) =>
-			val
-				.split(",")
-				.map((s) => s.trim())
-				.filter(Boolean),
-		),
-});
-
-export const getWhInvoicesQuerySchema = paginationSchema.extend({
-	search: z.string().trim().min(1).optional(),
+		.min(1, "Minimal pilih 1 batch"),
+	notes: emptyStringToUndefined(z.string().trim().max(1000).optional()),
 });
 
 export type CreateWhInvoiceInput = z.infer<typeof createWhInvoiceSchema>;
-export type PreviewWhInvoiceQuery = z.infer<typeof previewWhInvoiceQuerySchema>;
+
+export const getWhInvoicesQuerySchema = z.object({
+	page: z.coerce.number().int().min(1).default(1),
+	limit: z.coerce.number().int().min(1).max(100).default(20),
+	search: emptyStringToUndefined(z.string().trim().optional()),
+});
+
 export type GetWhInvoicesQuery = z.infer<typeof getWhInvoicesQuerySchema>;

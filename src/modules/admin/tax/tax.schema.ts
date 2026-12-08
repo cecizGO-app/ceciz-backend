@@ -32,6 +32,11 @@ export const releaseTaxItemInputSchema = z.object({
 
 export type ReleaseTaxItemInput = z.infer<typeof releaseTaxItemInputSchema>;
 
+export const itemWeightInputSchema = z.object({
+	itemId: z.string().trim().min(1),
+	weightGrams: z.coerce.number().nonnegative(),
+});
+
 export const releaseTaxSchema = z.object({
 	releaseName: z
 		.string()
@@ -47,9 +52,34 @@ export const releaseTaxSchema = z.object({
 	maxCheckoutDate: emptyStringToUndefined(z.coerce.date().optional()),
 	notes: emptyStringToUndefined(z.string().trim().max(500).optional()),
 	items: z.array(releaseTaxItemInputSchema).optional(),
+	itemWeights: z.array(itemWeightInputSchema).optional(),
 });
 
 export type ReleaseTaxInput = z.infer<typeof releaseTaxSchema>;
+
+export const waiveTaxPenaltySchema = z.object({
+	reason: z
+		.string()
+		.trim()
+		.min(1, "Alasan pembebasan denda wajib diisi")
+		.max(500),
+});
+
+export type WaiveTaxPenaltyInput = z.infer<typeof waiveTaxPenaltySchema>;
+
+export const updateTaxInvoiceSchema = z.object({
+	releaseName: emptyStringToUndefined(z.string().trim().min(1).max(100).optional()),
+	releasePeriod: emptyStringToUndefined(z.string().trim().min(1).max(50).optional()),
+	taxInvoiceTotal: z.coerce.number().nonnegative().optional(),
+	deadlinePayment: emptyStringToUndefined(z.coerce.date().optional()),
+	maxCheckoutDate: emptyStringToUndefined(z.coerce.date().optional()),
+	status: emptyStringToUndefined(
+		z.enum(["DRAFT", "RELEASED", "PAID", "OVERDUE"]).optional(),
+	),
+	penaltyAmount: z.coerce.number().nonnegative().optional(),
+});
+
+export type UpdateTaxInvoiceInput = z.infer<typeof updateTaxInvoiceSchema>;
 
 export const getTaxPaymentsAdminQuerySchema = z.object({
 	search: emptyStringToUndefined(z.string().trim().optional()),

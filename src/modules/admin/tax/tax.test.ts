@@ -300,7 +300,7 @@ describe("Admin Tax Service", () => {
 			const krItem = preview.items.find((i) => i.itemId === "item-2")!;
 			expect(krItem.category).toBe("Non-PC");
 			expect(krItem.rateAcuan).toBe(48000);
-			expect(krItem.subtotal).toBe(96000); // 2 * 48000
+			expect(krItem.subtotal).toBe(0); // Non-PC dihitung per gram saat release via itemWeights
 		});
 	});
 

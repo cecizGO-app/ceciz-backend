@@ -428,6 +428,12 @@ export async function updateTracking(
 					: undefined;
 
 	const updatedTracking = await prisma.$transaction(async (tx) => {
+		const existingTracking = await tx.tracking.findUnique({
+			where: { batchId: batch.id },
+			select: { trackingStatus: true },
+		});
+		const previousStatus = existingTracking?.trackingStatus ?? null;
+
 		const record = await tx.tracking.upsert({
 			where: { batchId: batch.id },
 			update: {
@@ -480,7 +486,7 @@ export async function updateTracking(
 			},
 		});
 
-		if (input.trackingStatus) {
+		if (input.trackingStatus && input.trackingStatus !== previousStatus) {
 			const uniqueBuyerIds = Array.from(
 				new Set(batch.items.map((i) => i.buyerId).filter(Boolean)),
 			);

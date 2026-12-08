@@ -66,6 +66,7 @@ describe("Admin Payments Service", () => {
 		vi.mocked(prisma.payment.update).mockResolvedValue({
 			...existingPayment,
 			verificationStatus: VerificationStatus.APPROVED,
+			verifiedAt: existingPayment.paymentDate,
 		} as never);
 		vi.mocked(prisma.payment.aggregate).mockResolvedValue({
 			_sum: { amount: "104000" },
@@ -107,6 +108,7 @@ describe("Admin Payments Service", () => {
 		vi.mocked(prisma.payment.update).mockResolvedValue({
 			...existingPayment,
 			verificationStatus: VerificationStatus.APPROVED,
+			verifiedAt: existingPayment.paymentDate,
 		} as never);
 		vi.mocked(prisma.payment.aggregate).mockResolvedValue({
 			_sum: { amount: "100000" },
@@ -214,6 +216,7 @@ describe("Admin Payments Service", () => {
 		vi.mocked(prisma.payment.update).mockResolvedValue({
 			...existingPayment,
 			verificationStatus: VerificationStatus.APPROVED,
+			verifiedAt: existingPayment.paymentDate,
 		} as never);
 		vi.mocked(prisma.payment.aggregate).mockResolvedValue({
 			_sum: { amount: "40000" },

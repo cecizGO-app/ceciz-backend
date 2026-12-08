@@ -1,6 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
 import {
-	AuditAction,
 	CountryCode,
 	InvoiceStatus,
 	NotificationChannel,
@@ -232,7 +231,9 @@ export async function getPayments(query: GetPaymentQueryInput) {
 	const [payments, total] = await Promise.all([
 		prisma.payment.findMany({
 			where,
-			orderBy: { createdAt: "desc" },
+			orderBy: {
+				createdAt: query.status === VerificationStatus.PENDING ? "asc" : "desc",
+			},
 			...(skip !== undefined && { skip }),
 			...(take !== undefined && { take }),
 			include: {
@@ -322,6 +323,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 				id: p.buyer.id,
 				name: p.buyer.name,
 				email: p.buyer.email,
+				idLine: p.buyer.idLine,
 				contact: p.buyer.contact ?? p.buyer.idLine ?? "-",
 				handle: p.buyer.contact
 					? `@${p.buyer.contact.replace(/^@/, "")}`
@@ -357,7 +359,7 @@ export async function getPayments(query: GetPaymentQueryInput) {
 					total,
 					page,
 					limit,
-					totalPages: Math.ceil(total / limit),
+					totalPages: Math.max(1, Math.ceil(total / limit)),
 				}
 			: undefined;
 
@@ -470,11 +472,12 @@ async function applyPaymentVerification(
 	const totalPaid = Number(approvedSum._sum.amount ?? 0);
 	const invoiceTotal = Number(existingPayment.invoice.totalAmount);
 	const penaltyPerDay = await getPenaltyPerDay(tx);
+	const verifiedNow = updatedPayment.verifiedAt ?? new Date();
 	const applicablePenalty = calcPenalty(
 		existingPayment.invoice.deadlinePayment,
 		penaltyPerDay,
 		existingPayment.invoice.penaltyWaived,
-		existingPayment.paymentDate,
+		verifiedNow,
 	);
 
 	if (input.status === "APPROVED") {
@@ -564,9 +567,8 @@ async function applyPaymentVerification(
 			{
 				userId: adminUserId,
 				action:
-					input.status === "APPROVED"
-						? AuditAction.APPROVE_PAYMENT
-						: AuditAction.REJECT_PAYMENT,
+					input.status === "APPROVED" ? "APPROVE_PAYMENT" : "REJECT_PAYMENT",
+				entityType: "PAYMENT",
 				targetId: existingPayment.id,
 				reason: input.status === "REJECTED" ? (input.rejectReason ?? null) : null,
 				metadata: {

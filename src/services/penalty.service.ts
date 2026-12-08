@@ -26,19 +26,17 @@ export function toWibDay(date: Date): Date {
 }
 
 /**
- * Calculate how many calendar days (WIB) past the deadline.
+ * Calculate how many full 24-hour blocks past the deadline.
+ * Formula: floor((now - deadline) / 24h)
  * Returns 0 if not overdue.
  */
 export function calcOverdueDays(
 	deadline: Date,
 	now: Date = new Date(),
 ): number {
-	const deadlineDay = toWibDay(deadline);
-	const nowDay = toWibDay(now);
+	const diffMs = now.getTime() - deadline.getTime();
+	if (diffMs <= 0) return 0;
 
-	if (nowDay <= deadlineDay) return 0;
-
-	const diffMs = nowDay.getTime() - deadlineDay.getTime();
 	return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 

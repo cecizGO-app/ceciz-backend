@@ -9,7 +9,7 @@ export const createStaffSchema = z.object({
 	email: z.string().trim().email("Format email tidak valid"),
 	role: z.enum([Role.OWNER, Role.STAFF]).default(Role.STAFF),
 	staffTitle: emptyStringToUndefined(
-		z.string().trim().max(100).default("Operations Staff"),
+		z.string().trim().max(100).default("Staff"),
 	),
 	modulePermissions: z.record(z.string(), z.boolean()).optional().nullable(),
 	isActive: z.boolean().default(true),

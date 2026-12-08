@@ -110,6 +110,7 @@ export async function getProfitReport(query: GetProfitReportQuery) {
 	}
 
 	const batchWhere: Prisma.BatchWhereInput = {
+		...(!query.includeDoneLaba && { doneLaba: false }),
 		...(query.country && { countryCode: query.country as CountryCode }),
 		...(query.batchId && { id: query.batchId }),
 		...(searchOr.length > 0 && { OR: searchOr }),
@@ -414,7 +415,10 @@ export async function getPaymentSummaryReport(query: GetPaymentSummaryQuery) {
 			where: {
 				taxVerificationStatus: VerificationStatus.APPROVED,
 				...(dateRange && {
-					OR: [{ paymentDate: dateRange }, { paymentDate: null, createdAt: dateRange }],
+					OR: [
+						{ paymentDate: dateRange },
+						{ paymentDate: null, createdAt: dateRange },
+					],
 				}),
 			},
 			select: {

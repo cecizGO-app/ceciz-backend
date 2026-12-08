@@ -1,28 +1,35 @@
-import type { Request, Response } from "express";
-import { sendSuccess } from "@/lib/response";
+import type { NextFunction, Request, Response } from "express";
+import { sendCreated, sendSuccess } from "@/lib/response";
 import type {
+	CreateWhInvoiceInput,
 	GetWhInvoicesQuery,
-	PreviewWhInvoiceQuery,
 } from "./wh-invoices.schema.js";
-import {
-	createWhInvoice,
-	getWhInvoices,
-	previewWhInvoiceDistribution,
-} from "./wh-invoices.service.js";
+import * as whInvoicesService from "./wh-invoices.service.js";
 
-export async function handlePreviewWhInvoice(req: Request, res: Response) {
-	const query = req.query as unknown as PreviewWhInvoiceQuery;
-	const data = await previewWhInvoiceDistribution(query);
-	return sendSuccess(res, data);
+export async function handleGetWhInvoices(
+	req: Request,
+	res: Response,
+	next: NextFunction,
+) {
+	try {
+		const query = req.query as unknown as GetWhInvoicesQuery;
+		const result = await whInvoicesService.getWhInvoices(query);
+		return sendSuccess(res, result.data, 200, result.pagination);
+	} catch (error) {
+		next(error);
+	}
 }
 
-export async function handleCreateWhInvoice(req: Request, res: Response) {
-	const data = await createWhInvoice(req.body);
-	return sendSuccess(res, data, 201);
-}
-
-export async function handleGetWhInvoices(req: Request, res: Response) {
-	const query = req.query as unknown as GetWhInvoicesQuery;
-	const { items, meta } = await getWhInvoices(query);
-	return sendSuccess(res, items, 200, meta);
+export async function handleCreateWhInvoice(
+	req: Request,
+	res: Response,
+	next: NextFunction,
+) {
+	try {
+		const input = req.body as CreateWhInvoiceInput;
+		const result = await whInvoicesService.createWhInvoice(input, req.user?.id);
+		return sendCreated(res, result);
+	} catch (error) {
+		next(error);
+	}
 }

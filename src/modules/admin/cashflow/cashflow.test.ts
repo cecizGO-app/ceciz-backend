@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CashflowType, PaymentMethod } from "@/generated/prisma/enums";
+import { CashflowType, PaymentMethod, Role } from "@/generated/prisma/enums";
 
 vi.mock("@/lib/prisma", () => ({
 	prisma: {
@@ -11,6 +11,9 @@ vi.mock("@/lib/prisma", () => ({
 			create: vi.fn(),
 			update: vi.fn(),
 			delete: vi.fn(),
+		},
+		auditLog: {
+			create: vi.fn(),
 		},
 	},
 }));
@@ -118,29 +121,65 @@ describe("updateCashflowEntry", () => {
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 
-	it("updates existing entry", async () => {
+	it("updates existing entry and writes UPDATE_CASHFLOW audit log when actor provided", async () => {
 		vi.mocked(prisma.cashflowEntry.findUnique).mockResolvedValue({
 			id: "cf-1",
+			description: "Fee Admin Nyelem Batch JP-015",
+			amount: "280000",
+			type: CashflowType.EXPENSE,
+			category: "Fee Admin / Gaji Nyelem & Rekap",
 		} as never);
 		vi.mocked(prisma.cashflowEntry.update).mockResolvedValue(
 			mockEntry({ amount: "300000" }) as never,
 		);
 
-		const updated = await updateCashflowEntry("cf-1", { amount: 300000 });
+		const updated = await updateCashflowEntry(
+			"cf-1",
+			{ amount: 300000 },
+			{ id: "admin-1", name: "Aurel", role: Role.OWNER },
+		);
 		expect(updated.amount).toBe(300000);
+		expect(prisma.auditLog.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					action: "UPDATE_CASHFLOW",
+					actorId: "admin-1",
+					entityType: "CASHFLOW",
+					entityId: "cf-1",
+				}),
+			}),
+		);
 	});
 });
 
 describe("deleteCashflowEntry", () => {
-	it("deletes existing entry", async () => {
+	it("deletes existing entry and writes DELETE_CASHFLOW audit log when actor provided", async () => {
 		vi.mocked(prisma.cashflowEntry.findUnique).mockResolvedValue({
 			id: "cf-1",
+			description: "Fee Admin Nyelem Batch JP-015",
+			amount: "280000",
+			type: CashflowType.EXPENSE,
+			category: "Fee Admin / Gaji Nyelem & Rekap",
 		} as never);
 		vi.mocked(prisma.cashflowEntry.delete).mockResolvedValue({
 			id: "cf-1",
 		} as never);
 
-		const res = await deleteCashflowEntry("cf-1");
+		const res = await deleteCashflowEntry("cf-1", {
+			id: "admin-1",
+			name: "Aurel",
+			role: Role.OWNER,
+		});
 		expect(res).toEqual({ id: "cf-1", deleted: true });
+		expect(prisma.auditLog.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					action: "DELETE_CASHFLOW",
+					actorId: "admin-1",
+					entityType: "CASHFLOW",
+					entityId: "cf-1",
+				}),
+			}),
+		);
 	});
 });
