@@ -40,7 +40,6 @@ batchesRouter.get(
 	"/api/v1/admin/batches/form-options",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "view"),
 	handleGetBatchFormOptions,
 );
 
@@ -48,7 +47,6 @@ batchesRouter.get(
 	"/api/v1/admin/batches/next-number",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "view"),
 	validate("query", getNextBatchNumberQuerySchema),
 	handleGetNextBatchNumber,
 );
@@ -57,7 +55,6 @@ batchesRouter.post(
 	"/api/v1/admin/batches",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "create"),
 	validate("body", createBatchSchema),
 	handleCreateBatch,
 );
@@ -66,7 +63,6 @@ batchesRouter.get(
 	"/api/v1/admin/batches/stats",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "view"),
 	handleGetBatchStats,
 );
 
@@ -74,7 +70,6 @@ batchesRouter.patch(
 	"/api/v1/admin/batches/:id/reassign-slot",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "edit"),
 	validate("body", reassignSlotSchema),
 	handleReassignSlot,
 );
@@ -91,7 +86,6 @@ batchesRouter.patch(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "edit"),
 	validate("body", updateBatchSchema),
 	handleUpdateBatch,
 );
@@ -100,7 +94,6 @@ batchesRouter.get(
 	"/api/v1/admin/batches",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "view"),
 	validate("query", getBatchQuerySchema),
 	handleGetBatches,
 );
@@ -109,7 +102,6 @@ batchesRouter.get(
 	"/api/v1/admin/batches/:id",
 	requireAuth,
 	requireRole(["OWNER", "STAFF"]),
-	requirePermission("batch", "view"),
 	handleGetBatchById,
 );
 

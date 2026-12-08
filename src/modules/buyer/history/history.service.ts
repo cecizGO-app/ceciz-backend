@@ -60,18 +60,16 @@ export async function getPaymentHistory(
 ) {
 	const { skip, take } = getPaginationArgs(query);
 
-	const batchWhere = {
+	const where = {
 		buyerId,
 		verificationStatus: VerificationStatus.APPROVED,
 	};
-	const taxWhere = {
-		buyerId,
-		taxVerificationStatus: VerificationStatus.APPROVED,
-	};
 
-	const [batchPayments, taxPayments] = await Promise.all([
+	const [payments, total] = await Promise.all([
 		prisma.payment.findMany({
-			where: batchWhere,
+			where,
+			skip,
+			take,
 			orderBy: { updatedAt: "desc" },
 			select: {
 				id: true,
@@ -100,70 +98,22 @@ export async function getPaymentHistory(
 				},
 			},
 		}),
-		typeof prisma.taxPayment?.findMany === "function"
-			? prisma.taxPayment.findMany({
-					where: taxWhere,
-					orderBy: { updatedAt: "desc" },
-					select: {
-						id: true,
-						taxInvoiceId: true,
-						amount: true,
-						paymentMethod: true,
-						paymentDate: true,
-						taxVerificationStatus: true,
-						verifiedAt: true,
-						createdAt: true,
-						updatedAt: true,
-						taxInvoice: {
-							select: {
-								id: true,
-								releaseName: true,
-								releasePeriod: true,
-								status: true,
-							},
-						},
-					},
-				})
-			: Promise.resolve([]),
+		prisma.payment.count({ where }),
 	]);
 
-	const combined = [
-		...batchPayments.map((p) => ({
-			id: p.id,
-			payment_type: "BATCH" as const,
-			invoice_id: p.invoiceId,
-			tax_invoice_id: null,
-			amount: Number(p.amount),
-			payment_method: p.paymentMethod,
-			payment_date: p.paymentDate,
-			verification_status: p.verificationStatus,
-			verified_at: p.verifiedAt,
-			notes: p.notes,
-			invoice: p.invoice,
-			tax_invoice: null,
-			created_at: p.createdAt,
-			updated_at: p.updatedAt,
-		})),
-		...taxPayments.map((tp) => ({
-			id: tp.id,
-			payment_type: "TAX" as const,
-			invoice_id: null,
-			tax_invoice_id: tp.taxInvoiceId,
-			amount: Number(tp.amount),
-			payment_method: tp.paymentMethod,
-			payment_date: tp.paymentDate ?? tp.createdAt,
-			verification_status: tp.taxVerificationStatus,
-			verified_at: tp.verifiedAt,
-			notes: null,
-			invoice: null,
-			tax_invoice: tp.taxInvoice,
-			created_at: tp.createdAt,
-			updated_at: tp.updatedAt,
-		})),
-	].sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
-
-	const total = combined.length;
-	const data = combined.slice(skip, skip + take);
+	const data = payments.map((p) => ({
+		id: p.id,
+		invoice_id: p.invoiceId,
+		amount: Number(p.amount),
+		payment_method: p.paymentMethod,
+		payment_date: p.paymentDate,
+		verification_status: p.verificationStatus,
+		verified_at: p.verifiedAt,
+		notes: p.notes,
+		invoice: p.invoice,
+		created_at: p.createdAt,
+		updated_at: p.updatedAt,
+	}));
 
 	return { data, meta: buildMeta(total, query.page, query.limit) };
 }

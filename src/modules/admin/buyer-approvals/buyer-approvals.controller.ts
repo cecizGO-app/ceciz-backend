@@ -23,12 +23,6 @@ export async function handleGetBuyerApprovals(req: Request, res: Response) {
 	return sendSuccess(res, data, 200, pagination);
 }
 
-export async function handleGetBuyerApprovalById(req: Request, res: Response) {
-	const id = req.params.id as string;
-	const result = await buyerApprovalsService.getBuyerApprovalById(id);
-	return sendSuccess(res, result);
-}
-
 export async function handleVerifyBuyerApproval(req: Request, res: Response) {
 	const id = req.params.id as string;
 	const input = req.body as VerifyBuyerApprovalInput;

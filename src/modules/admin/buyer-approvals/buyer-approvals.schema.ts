@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { BuyerApprovalStatus, LineGroup } from "@/generated/prisma/enums";
+import { LineGroup, VerificationStatus } from "@/generated/prisma/enums";
 
 const emptyStringToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
 	z.preprocess((val) => (val === "" ? undefined : val), schema);
 
 export const getBuyerApprovalsQuerySchema = z.object({
-	status: emptyStringToUndefined(z.enum(BuyerApprovalStatus).optional()),
+	status: emptyStringToUndefined(z.enum(VerificationStatus).optional()),
 	lineGroup: emptyStringToUndefined(z.enum(LineGroup).optional()),
 	search: emptyStringToUndefined(z.string().trim().optional()),
 	page: emptyStringToUndefined(z.coerce.number().int().min(1).default(1)),

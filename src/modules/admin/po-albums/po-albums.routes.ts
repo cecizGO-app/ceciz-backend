@@ -40,7 +40,7 @@ poAlbumsRouter.get(
 	handleGetPoAlbums,
 );
 
-// 3. Input bulk PO Album / CO Web (OWNER / staff with canWritePoAlbum)
+// 3. Input bulk PO Album / CO Web
 poAlbumsRouter.post(
 	"/api/v1/admin/po-albums",
 	requireAuth,

@@ -42,7 +42,10 @@ export async function getBuyerBatches(query: GetBuyerBatchesQuery) {
 		const isJp = batch.countryCode === CountryCode.JP;
 		const hasItems = batch.items.length > 0;
 		const hasAllJpPrices =
-			hasItems && batch.items.every((i) => i.hargaJualPerBuyer !== null);
+			hasItems &&
+			batch.items.every(
+				(i) => i.hargaJualPerBuyer !== null || i.hargaPerBuyer !== null,
+			);
 		const priceStatus = isJp && !hasAllJpPrices ? "PENDING" : "AVAILABLE";
 
 		return {
@@ -100,7 +103,9 @@ export async function getBuyerBatchById(id: string, buyerId?: string) {
 	const isJp = batch.countryCode === CountryCode.JP;
 	const hasJpPrice =
 		batch.items.length > 0 &&
-		batch.items.every((i) => i.hargaJualPerBuyer !== null);
+		batch.items.every(
+			(i) => i.hargaJualPerBuyer !== null || i.hargaPerBuyer !== null,
+		);
 	const priceStatus = isJp && !hasJpPrice ? "PENDING" : "AVAILABLE";
 
 	return {
