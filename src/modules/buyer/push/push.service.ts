@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { SubscribePushInput } from "./push.schema.js";
 
 export function getVapidPublicKey() {
-	return { vapid_public_key: process.env.VAPID_PUBLIC_KEY ?? "" };
+	return { vapid_public_key: (process.env.VAPID_PUBLIC_KEY ?? "").trim() };
 }
 
 export async function subscribePush(
