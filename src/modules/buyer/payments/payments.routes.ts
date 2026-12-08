@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { requireApprovedBuyer } from "@/middleware/requireApprovedBuyer";
 import { requireAuth } from "@/middleware/requireAuth";
 import { requireRole } from "@/middleware/requireRole";
 import {
@@ -14,7 +13,6 @@ paymentsRouter.post(
 	"/api/v1/buyer/invoices/:id/payments",
 	requireAuth,
 	requireRole(["BUYER"]),
-	requireApprovedBuyer,
 	uploadPaymentProof,
 	handleUploadPayment,
 );
@@ -23,6 +21,5 @@ paymentsRouter.get(
 	"/api/v1/buyer/invoices/:id/payments",
 	requireAuth,
 	requireRole(["BUYER"]),
-	requireApprovedBuyer,
 	handleGetBatchPayments,
 );

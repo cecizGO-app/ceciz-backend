@@ -31,8 +31,7 @@ describe("Admin Buyer Approvals Service", () => {
 			.mockResolvedValueOnce(2) // pending
 			.mockResolvedValueOnce(2) // approved
 			.mockResolvedValueOnce(1) // rejected
-			.mockResolvedValueOnce(2) // active GO 1 & GO 2 members
-			.mockResolvedValueOnce(0); // unsubmitted
+			.mockResolvedValueOnce(2); // active GO 1 & GO 2 members
 
 		const stats = await getBuyerApprovalStats();
 
@@ -42,7 +41,6 @@ describe("Admin Buyer Approvals Service", () => {
 			pengajuanDitolak: { count: 1 },
 			totalMemberAktif: { count: 2 },
 			tabCounts: {
-				unsubmitted: 0,
 				pending: 2,
 				approved: 2,
 				rejected: 1,
@@ -92,7 +90,6 @@ describe("Admin Buyer Approvals Service", () => {
 						{
 							OR: [
 								{ name: { contains: "naya", mode: "insensitive" } },
-								{ dnLine: { contains: "naya", mode: "insensitive" } },
 								{ idLine: { contains: "naya", mode: "insensitive" } },
 								{ email: { contains: "naya", mode: "insensitive" } },
 							],

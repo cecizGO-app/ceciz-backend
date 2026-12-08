@@ -28,7 +28,6 @@ import { invoicesRouter as buyerInvoicesRouter } from "@/modules/buyer/invoices/
 import { notificationsRouter as buyerNotificationsRouter } from "@/modules/buyer/notifications/notifications.routes";
 import { ordersRouter as buyerOrdersRouter } from "@/modules/buyer/orders/orders.routes";
 import { paymentsRouter as buyerPaymentsRouter } from "@/modules/buyer/payments/payments.routes";
-import { poAlbumsRouter as buyerPoAlbumsRouter } from "@/modules/buyer/po-albums/po-albums.routes";
 import { profileRouter as buyerProfileRouter } from "@/modules/buyer/profile/profile.routes";
 import { pushRouter as buyerPushRouter } from "@/modules/buyer/push/push.routes";
 import { taxRouter as buyerTaxRouter } from "@/modules/buyer/tax/tax.routes";
@@ -107,7 +106,6 @@ app.use(buyerBatchesRouter);
 app.use(buyerInvoicesRouter);
 app.use(buyerOrdersRouter);
 app.use(buyerPaymentsRouter);
-app.use(buyerPoAlbumsRouter);
 app.use(buyerProfileRouter);
 app.use(buyerTaxRouter);
 app.use(buyerTrackingRouter);

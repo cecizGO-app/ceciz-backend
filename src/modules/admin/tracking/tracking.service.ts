@@ -8,7 +8,6 @@ import {
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import type {
-	CreateTrackingInput,
 	GetTrackingQueryInput,
 	UpdateTrackingInput,
 } from "./tracking.schema.js";
@@ -308,84 +307,6 @@ export async function getTrackingByBatchId(idOrBatchId: string) {
 	};
 }
 
-export async function createTracking(input: CreateTrackingInput) {
-	const batch = await prisma.batch.findUnique({
-		where: { id: input.batchId },
-		include: {
-			items: {
-				select: { buyerId: true },
-			},
-			tracking: {
-				select: { id: true },
-			},
-		},
-	});
-
-	if (!batch) {
-		throw AppError.notFound("Batch tidak ditemukan");
-	}
-
-	const isDone = input.trackingStatus === TrackingStatus.DONE;
-	const now = new Date();
-
-	return prisma.$transaction(async (tx) => {
-		const record = await tx.tracking.upsert({
-			where: { batchId: batch.id },
-			create: {
-				batchId: batch.id,
-				countryCode: input.countryCode ?? batch.countryCode,
-				trackingStatus: input.trackingStatus ?? TrackingStatus.PO,
-				resiNumber: input.resiNumber ?? [],
-				whName: input.whName ?? null,
-				boxNo: input.boxNo ?? null,
-				description: input.description ?? batch.description ?? null,
-				checkedOut: input.checkedOut ?? false,
-				uploadedToAlbum: input.uploadedToAlbum ?? false,
-				isBilled: input.isBilled ?? false,
-				notes: input.notes ?? null,
-				isArchived: isDone,
-				archivedAt: isDone ? now : null,
-			},
-			update: {
-				countryCode: input.countryCode ?? batch.countryCode,
-				trackingStatus: input.trackingStatus ?? TrackingStatus.PO,
-				resiNumber: input.resiNumber ?? [],
-				whName: input.whName ?? null,
-				boxNo: input.boxNo ?? null,
-				description: input.description ?? batch.description ?? null,
-				checkedOut: input.checkedOut ?? false,
-				uploadedToAlbum: input.uploadedToAlbum ?? false,
-				isBilled: input.isBilled ?? false,
-				notes: input.notes ?? null,
-				isArchived: isDone,
-				archivedAt: isDone ? now : null,
-			},
-		});
-
-		const uniqueBuyerIds = Array.from(
-			new Set(batch.items.map((i) => i.buyerId).filter(Boolean)),
-		);
-		const batchCode = `${batch.countryCode}-${String(batch.batchNumber).padStart(3, "0")}`;
-		const statusLabel = TRACKING_STATUS_LABELS[record.trackingStatus];
-
-		for (const buyerId of uniqueBuyerIds) {
-			await tx.notification.create({
-				data: {
-					buyerId,
-					channel: NotificationChannel.IN_APP,
-					type: NotificationType.TRACKING_UPDATE,
-					title: "Update Status Pengiriman",
-					body: `Status pengiriman batch ${batchCode} (${batch.title}) diperbarui menjadi: ${statusLabel}.`,
-					triggeredByEvent: "TRACKING_UPDATED",
-					referenceId: record.id,
-				},
-			});
-		}
-
-		return record;
-	});
-}
-
 export async function updateTracking(
 	idOrBatchId: string,
 	input: UpdateTrackingInput,
@@ -458,9 +379,6 @@ export async function updateTracking(
 				...(input.uploadedToAlbum !== undefined && {
 					uploadedToAlbum: input.uploadedToAlbum,
 				}),
-				...(input.isBilled !== undefined && {
-					isBilled: input.isBilled,
-				}),
 				...(input.notes !== undefined && {
 					notes: input.notes,
 				}),
@@ -479,7 +397,6 @@ export async function updateTracking(
 				description: input.description ?? null,
 				checkedOut: input.checkedOut ?? false,
 				uploadedToAlbum: input.uploadedToAlbum ?? false,
-				isBilled: input.isBilled ?? false,
 				notes: input.notes ?? null,
 				isArchived: autoArchive ?? false,
 				archivedAt: autoArchive ? new Date() : null,

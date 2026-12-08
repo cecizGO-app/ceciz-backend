@@ -152,21 +152,8 @@ export const openApiSpec = {
 			},
 			TrackingStatus: {
 				type: "string",
-				enum: [
-					"PO",
-					"ON_SELLER_HAND",
-					"ARRIVED_WH_LUAR",
-					"OTW_INA",
-					"ARRIVED_WH_INA",
-					"BISA_DI_CO",
-					"DONE",
-				],
-				description: "7 tahap status pelacakan logistik (PRD v1.4)",
-			},
-			BuyerApprovalStatus: {
-				type: "string",
-				enum: ["UNSUBMITTED", "PENDING", "APPROVED", "REJECTED"],
-				description: "Status verifikasi akun member LINE buyer baru (PRD v1.4)",
+				enum: ["PO", "OTW_WH", "AT_WH", "OTW_INA", "ARRIVED", "DISTRIBUTED"],
+				description: "Status pelacakan logistik",
 			},
 			BatchItemInput: {
 				type: "object",
@@ -575,17 +562,29 @@ export const openApiSpec = {
 			},
 			OrderStatus: {
 				type: "string",
-				enum: ["PENDING", "CONFIRMED", "CANCELLED"],
+				enum: ["PENDING", "CONFIRMED", "PROCESSING", "COMPLETED", "CANCELLED"],
 				description: "Status lifecycle pemesanan order buyer",
 			},
 			InvoiceStatus: {
 				type: "string",
-				enum: ["UNPAID", "AWAITING_VERIFICATION", "PAID", "OVERDUE"],
-				description: "Status tagihan invoice batch (Rekapan Jajan)",
+				enum: [
+					"UNPAID",
+					"AWAITING_VERIFICATION",
+					"PAID",
+					"OVERDUE",
+					"CANCELLED",
+				],
+				description: "Status tagihan invoice batch",
 			},
 			TaxInvoiceStatus: {
 				type: "string",
-				enum: ["DRAFT", "RELEASED", "PAID", "OVERDUE"],
+				enum: [
+					"UNPAID",
+					"AWAITING_VERIFICATION",
+					"PAID",
+					"OVERDUE",
+					"CANCELLED",
+				],
 				description: "Status tagihan pajak (tax invoice)",
 			},
 			CreateOrderRequest: {
@@ -3200,167 +3199,6 @@ export const openApiSpec = {
 					"200": { description: "Berhasil mengambil log aktivitas terbaru" },
 					"401": { description: "Unauthorized" },
 					"403": { description: "Forbidden" },
-				},
-			},
-		},
-		"/api/v1/buyer/account-request": {
-			post: {
-				tags: ["Buyer - Profile"],
-				summary: "Kirim Pengajuan Akun Member LINE (PRD v1.4)",
-				description:
-					"Buyer baru mengisi DN LINE, ID LINE, dan pilihan Group (GO_1 / GO_2) setelah login Google pertama kali. Status berubah menjadi PENDING.",
-				security: [{ cookieAuth: [] }],
-				requestBody: {
-					required: true,
-					content: {
-						"application/json": {
-							schema: {
-								type: "object",
-								required: ["dn_line", "id_line", "line_group"],
-								properties: {
-									dn_line: { type: "string", example: "Naya Azzahra" },
-									id_line: { type: "string", example: "naya_kpop" },
-									line_group: { type: "string", enum: ["GO_1", "GO_2"] },
-								},
-							},
-						},
-					},
-				},
-				responses: {
-					"200": { description: "Pengajuan akun berhasil dikirim (PENDING)" },
-					"400": { description: "Validasi gagal atau akun sudah APPROVED" },
-					"401": { description: "Unauthorized" },
-				},
-			},
-		},
-		"/api/v1/buyer/account-request/status": {
-			get: {
-				tags: ["Buyer - Profile"],
-				summary: "Cek Status Pengajuan Akun Buyer (PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				responses: {
-					"200": { description: "Status persetujuan akun buyer saat ini" },
-					"401": { description: "Unauthorized" },
-				},
-			},
-		},
-		"/api/v1/buyer/po-albums": {
-			get: {
-				tags: ["Buyer - PO Album"],
-				summary: "Daftar PO Album / CO Web Milik Buyer (Read-Only, PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				responses: {
-					"200": { description: "Daftar pesanan PO Album buyer (DP/FP & tracking 7 tahap)" },
-					"401": { description: "Unauthorized" },
-					"403": { description: "Akun buyer belum APPROVED" },
-				},
-			},
-		},
-		"/api/v1/buyer/po-albums/{id}": {
-			get: {
-				tags: ["Buyer - PO Album"],
-				summary: "Detail PO Album Milik Buyer (Read-Only, PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				parameters: [
-					{ name: "id", in: "path", required: true, schema: { type: "string" } },
-				],
-				responses: {
-					"200": { description: "Detail pesanan PO Album buyer" },
-					"404": { description: "Pesanan tidak ditemukan" },
-				},
-			},
-		},
-		"/api/v1/admin/batches/{id}/reassign-slot": {
-			patch: {
-				tags: ["Admin - Batches"],
-				summary: "Oper Slot (Reassign Kepemilikan Item, PRD v1.4)",
-				description:
-					"Memindahkan kepemilikan BatchItem ke buyer lain (tetap editable walau status PAID), tercatat di AuditLog, dan TIDAK mengirim notifikasi ke buyer.",
-				security: [{ cookieAuth: [] }],
-				parameters: [
-					{ name: "id", in: "path", required: true, schema: { type: "string" } },
-				],
-				requestBody: {
-					required: true,
-					content: {
-						"application/json": {
-							schema: {
-								type: "object",
-								required: ["itemId", "newBuyerId"],
-								properties: {
-									itemId: { type: "string" },
-									newBuyerId: { type: "string" },
-									reason: { type: "string" },
-								},
-							},
-						},
-					},
-				},
-				responses: {
-					"200": { description: "Oper slot berhasil" },
-					"403": { description: "Khusus OWNER" },
-					"404": { description: "Batch / item / buyer tidak ditemukan" },
-				},
-			},
-		},
-		"/api/v1/admin/batches/{id}/done-laba": {
-			patch: {
-				tags: ["Admin - Batches"],
-				summary: "Toggle DONE LABA Batch (PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				parameters: [
-					{ name: "id", in: "path", required: true, schema: { type: "string" } },
-				],
-				requestBody: {
-					required: true,
-					content: {
-						"application/json": {
-							schema: {
-								type: "object",
-								required: ["doneLaba"],
-								properties: { doneLaba: { type: "boolean" } },
-							},
-						},
-					},
-				},
-				responses: {
-					"200": { description: "Status DONE LABA diperbarui" },
-					"403": { description: "Khusus OWNER" },
-				},
-			},
-		},
-		"/api/v1/admin/wh-invoices": {
-			get: {
-				tags: ["Admin - WH Invoices"],
-				summary: "Riwayat Tagihan PC dari WH (Multi-Batch, PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				responses: {
-					"200": { description: "Daftar tagihan PC dari WH" },
-				},
-			},
-			post: {
-				tags: ["Admin - WH Invoices"],
-				summary: "Simpan & Distribusikan Tagihan PC dari WH (Auto-Call ke Batch, PRD v1.4)",
-				security: [{ cookieAuth: [] }],
-				requestBody: {
-					required: true,
-					content: {
-						"application/json": {
-							schema: {
-								type: "object",
-								required: ["whInvoiceTotal", "coveredBatchIds", "invoiceDate"],
-								properties: {
-									whInvoiceTotal: { type: "number", example: 350000 },
-									coveredBatchIds: { type: "array", items: { type: "string" } },
-									invoiceDate: { type: "string", format: "date" },
-									notes: { type: "string" },
-								},
-							},
-						},
-					},
-				},
-				responses: {
-					"201": { description: "Tagihan WH disimpan & tagihanPc tiap batch diperbarui" },
 				},
 			},
 		},
