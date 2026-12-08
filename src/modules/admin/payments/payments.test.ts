@@ -119,6 +119,50 @@ describe("Admin Payments Service", () => {
 		expect(prisma.invoice.update).not.toHaveBeenCalled();
 	});
 
+	it("marks invoice PAID with 0 penalty when buyer paid before deadline even if admin verifies after deadline", async () => {
+		const deadline = new Date("2026-10-02T10:00:00Z");
+		const paymentDate = new Date("2026-10-01T10:00:00Z"); // paid 1 day BEFORE deadline
+		const verifiedAt = new Date("2026-10-05T10:00:00Z"); // admin verifies 3 days AFTER deadline
+		const existingPayment = {
+			id: "pay-ontime",
+			invoiceId: "inv-ontime",
+			buyerId: "buyer-1",
+			amount: "100000",
+			paymentDate,
+			verificationStatus: VerificationStatus.PENDING,
+			invoice: {
+				id: "inv-ontime",
+				invoiceStatus: InvoiceStatus.AWAITING_VERIFICATION,
+				totalAmount: "100000",
+				deadlinePayment: deadline,
+				penaltyWaived: false,
+			},
+		};
+
+		vi.mocked(prisma.payment.findUnique).mockResolvedValue(
+			existingPayment as never,
+		);
+		vi.mocked(prisma.payment.update).mockResolvedValue({
+			...existingPayment,
+			verificationStatus: VerificationStatus.APPROVED,
+			verifiedAt,
+		} as never);
+		vi.mocked(prisma.payment.aggregate).mockResolvedValue({
+			_sum: { amount: "100000" },
+		} as never);
+
+		await verifyPayment("pay-ontime", { status: "APPROVED" }, "admin-1");
+
+		expect(prisma.invoice.update).toHaveBeenCalledWith({
+			where: { id: "inv-ontime" },
+			data: {
+				invoiceStatus: InvoiceStatus.PAID,
+				penaltyAmount: 0,
+			},
+		});
+		expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+	});
+
 	it("skips duplicate update and notification when status is unchanged", async () => {
 		const existingPayment = {
 			id: "pay-1",

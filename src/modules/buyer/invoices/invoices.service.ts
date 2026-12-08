@@ -78,8 +78,12 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 					},
 				},
 				payments: {
-					where: { verificationStatus: VerificationStatus.APPROVED },
-					select: { amount: true },
+					orderBy: { createdAt: "desc" },
+					select: {
+						amount: true,
+						verificationStatus: true,
+						rejectReason: true,
+					},
 				},
 			},
 		}),
@@ -97,7 +101,14 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 			isPaid || isJpPendingPrice
 				? 0
 				: calcPenalty(inv.deadlinePayment, penaltyPerDay, inv.penaltyWaived, now);
-		const totalPaid = inv.payments.reduce((s, p) => s + Number(p.amount), 0);
+		const totalPaid = inv.payments
+			.filter(
+				(p) =>
+					p.verificationStatus === undefined ||
+					p.verificationStatus === VerificationStatus.APPROVED,
+			)
+			.reduce((s, p) => s + Number(p.amount), 0);
+		const latestPayment = inv.payments[0] ?? null;
 		const amountDue = isJpPendingPrice ? 0 : totalAmount + penaltyAmount;
 
 		return {
@@ -116,6 +127,8 @@ export async function getInvoices(buyerId: string, query: GetInvoicesQuery) {
 			amount_due: amountDue,
 			total_paid: totalPaid,
 			remaining_amount: Math.max(amountDue - totalPaid, 0),
+			latest_payment_status: latestPayment?.verificationStatus ?? null,
+			reject_reason: latestPayment?.rejectReason ?? null,
 			created_at: inv.createdAt,
 		};
 	});

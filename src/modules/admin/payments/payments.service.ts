@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { uploadToR2 } from "@/lib/r2";
 import { validateImageMime } from "@/modules/buyer/payments/upload.middleware";
 import { calcPenalty } from "@/services/penalty.service";
+import { sendPushToBuyer } from "@/services/push.service";
 import type {
 	BulkVerifyPaymentInput,
 	CreatePaymentInput,
@@ -471,12 +472,13 @@ async function applyPaymentVerification(
 	const totalPaid = Number(approvedSum._sum.amount ?? 0);
 	const invoiceTotal = Number(existingPayment.invoice.totalAmount);
 	const penaltyPerDay = await getPenaltyPerDay(tx);
-	const verifiedNow = updatedPayment.verifiedAt ?? new Date();
+	const penaltyRefDate =
+		existingPayment.paymentDate ?? updatedPayment.verifiedAt ?? new Date();
 	const applicablePenalty = calcPenalty(
 		existingPayment.invoice.deadlinePayment,
 		penaltyPerDay,
 		existingPayment.invoice.penaltyWaived,
-		verifiedNow,
+		penaltyRefDate,
 	);
 
 	if (input.status === "APPROVED") {
@@ -582,9 +584,23 @@ export async function verifyPayment(
 		throw AppError.notFound("Pembayaran tidak ditemukan");
 	}
 
-	return prisma.$transaction((tx) =>
+	const result = await prisma.$transaction((tx) =>
 		applyPaymentVerification(tx, existingPayment, input, adminUserId),
 	);
+
+	if (existingPayment.verificationStatus !== input.status) {
+		const isApproved = input.status === "APPROVED";
+		void sendPushToBuyer(existingPayment.buyerId, {
+			title: isApproved ? "Pembayaran Disetujui" : "Pembayaran Ditolak",
+			body: isApproved
+				? `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} telah disetujui.`
+				: `Pembayaran sebesar Rp ${Number(existingPayment.amount).toLocaleString("id-ID")} ditolak. Alasan: ${input.rejectReason ?? "Bukti transfer tidak valid"}`,
+			url: `/invoices/${existingPayment.invoiceId}`,
+			tag: `payment-${existingPayment.id}`,
+		});
+	}
+
+	return result;
 }
 
 export async function bulkVerifyPayments(
@@ -592,6 +608,12 @@ export async function bulkVerifyPayments(
 	adminUserId?: string,
 ) {
 	let updatedCount = 0;
+	const pushTargets: Array<{
+		buyerId: string;
+		invoiceId: string;
+		paymentId: string;
+		amount: number;
+	}> = [];
 	await prisma.$transaction(async (tx) => {
 		for (const paymentId of input.paymentIds) {
 			const existingPayment = await tx.payment.findUnique({
@@ -600,6 +622,7 @@ export async function bulkVerifyPayments(
 			});
 			if (!existingPayment) continue;
 
+			const statusChanged = existingPayment.verificationStatus !== input.status;
 			await applyPaymentVerification(
 				tx,
 				existingPayment,
@@ -611,9 +634,29 @@ export async function bulkVerifyPayments(
 				},
 				adminUserId,
 			);
+			if (statusChanged) {
+				pushTargets.push({
+					buyerId: existingPayment.buyerId,
+					invoiceId: existingPayment.invoiceId,
+					paymentId: existingPayment.id,
+					amount: Number(existingPayment.amount),
+				});
+			}
 			updatedCount++;
 		}
 	});
+
+	const isApproved = input.status === "APPROVED";
+	for (const target of pushTargets) {
+		void sendPushToBuyer(target.buyerId, {
+			title: isApproved ? "Pembayaran Disetujui" : "Pembayaran Ditolak",
+			body: isApproved
+				? `Pembayaran sebesar Rp ${target.amount.toLocaleString("id-ID")} telah disetujui.`
+				: `Pembayaran sebesar Rp ${target.amount.toLocaleString("id-ID")} ditolak. Alasan: ${input.rejectReason ?? "Bukti transfer tidak valid"}`,
+			url: `/invoices/${target.invoiceId}`,
+			tag: `payment-${target.paymentId}`,
+		});
+	}
 
 	return { count: updatedCount };
 }
@@ -641,6 +684,7 @@ export async function createPayment(
 				OR: [
 					{ id: buyerIdentifier },
 					{ name: { equals: buyerIdentifier, mode: "insensitive" } },
+					{ email: { equals: buyerIdentifier, mode: "insensitive" } },
 					{ contact: { equals: buyerIdentifier, mode: "insensitive" } },
 					{ idLine: { equals: buyerIdentifier, mode: "insensitive" } },
 				],
@@ -821,6 +865,15 @@ export async function createPayment(
 
 		return payment;
 	});
+
+	if (isApproved) {
+		void sendPushToBuyer(newPayment.buyerId, {
+			title: "Pembayaran Disetujui",
+			body: `Pembayaran sebesar Rp ${input.amount.toLocaleString("id-ID")} telah dicatat dan disetujui.`,
+			url: `/invoices/${newPayment.invoiceId}`,
+			tag: `payment-${newPayment.id}`,
+		});
+	}
 
 	return newPayment;
 }

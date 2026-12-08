@@ -11,6 +11,7 @@ import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { calcPenalty } from "@/services/penalty.service";
+import { sendPushToBuyer } from "@/services/push.service";
 import type {
 	BulkVerifyTaxPaymentInput,
 	GetTaxInvoicesAdminQuery,
@@ -752,6 +753,15 @@ export async function releaseTaxInvoices(input: ReleaseTaxInput) {
 		return invoices;
 	});
 
+	for (const inv of createdInvoices) {
+		void sendPushToBuyer(inv.buyerId, {
+			title: `Tagihan Tax Baru: ${input.releaseName}`,
+			body: `Tagihan pajak untuk periode ${input.releasePeriod} sebesar Rp ${Number(inv.taxInvoiceTotal).toLocaleString("id-ID")} telah dirilis.`,
+			url: `/taxes/${inv.id}`,
+			tag: `tax-invoice-${inv.id}`,
+		});
+	}
+
 	return {
 		success: true,
 		message: `Berhasil merilis tagihan tax kepada ${createdInvoices.length} buyer`,
@@ -943,13 +953,14 @@ export async function verifyTaxPayment(
 				select: { penaltyPerDay: true },
 			});
 			const penaltyPerDay = Number(setting?.penaltyPerDay ?? 2000);
-			const verifiedNow = updatedPayment.verifiedAt ?? new Date();
+			const penaltyRefDate =
+				existing.paymentDate ?? updatedPayment.verifiedAt ?? new Date();
 			const applicablePenalty = existing.taxInvoice.deadlinePayment
 				? calcPenalty(
 						existing.taxInvoice.deadlinePayment,
 						penaltyPerDay,
 						existing.taxInvoice.penaltyWaived ?? false,
-						verifiedNow,
+						penaltyRefDate,
 					)
 				: 0;
 
@@ -1018,6 +1029,16 @@ export async function verifyTaxPayment(
 		}
 
 		return updatedPayment;
+	});
+
+	const isApproved = input.status === "APPROVED";
+	void sendPushToBuyer(existing.buyerId, {
+		title: isApproved ? "Pembayaran Tax Disetujui" : "Pembayaran Tax Ditolak",
+		body: isApproved
+			? `Pembayaran pajak untuk invoice ${existing.taxInvoice.releaseName} sebesar Rp ${Number(existing.amount).toLocaleString("id-ID")} telah diverifikasi dan disetujui.`
+			: `Pembayaran pajak untuk invoice ${existing.taxInvoice.releaseName} ditolak. Alasan: ${input.rejectReason ?? "Bukti transfer tidak valid"}.`,
+		url: `/taxes/${existing.taxInvoiceId}`,
+		tag: `tax-payment-${existing.id}`,
 	});
 
 	return {

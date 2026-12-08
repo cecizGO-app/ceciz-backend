@@ -782,7 +782,11 @@ export async function updateBatch(id: string, input: UpdateBatchInput) {
 			}
 		}
 
-		if (input.whName !== undefined || input.countryCode !== undefined) {
+		if (
+			!existingBatch.tracking ||
+			input.whName !== undefined ||
+			input.countryCode !== undefined
+		) {
 			await tx.tracking.upsert({
 				where: { batchId: id },
 				update: {
