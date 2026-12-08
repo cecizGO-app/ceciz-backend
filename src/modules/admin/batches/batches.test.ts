@@ -27,8 +27,12 @@ vi.mock("@/lib/prisma", () => ({
 		},
 		invoice: {
 			findFirst: vi.fn(),
+			create: vi.fn(),
 			update: vi.fn(),
 			delete: vi.fn(),
+		},
+		notification: {
+			create: vi.fn(),
 		},
 		user: {
 			findUnique: vi.fn(),
@@ -220,7 +224,11 @@ describe("batches.service Buyer–Admin sync", () => {
 			id: "batch-new",
 			countryCode: CountryCode.CH,
 			batchNumber: 99,
+			title: "Batch CH Server Price",
 			items: [],
+		} as never);
+		vi.mocked(prisma.invoice.create).mockResolvedValue({
+			id: "inv-new",
 		} as never);
 
 		await createBatch({
@@ -257,6 +265,16 @@ describe("batches.service Buyer–Admin sync", () => {
 							}),
 						],
 					},
+				}),
+			}),
+		);
+		expect(prisma.invoice.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					buyerId: "buyer-1",
+					batchId: "batch-new",
+					totalAmount: 36500,
+					invoiceStatus: InvoiceStatus.UNPAID,
 				}),
 			}),
 		);

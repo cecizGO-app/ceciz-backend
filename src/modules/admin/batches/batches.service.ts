@@ -3,6 +3,8 @@ import {
 	BatchStatus,
 	CountryCode,
 	InvoiceStatus,
+	NotificationChannel,
+	NotificationType,
 	OrderStatus,
 	Role,
 	TrackingStatus,
@@ -343,6 +345,8 @@ async function syncOrdersForBatch(
 	batch: {
 		id: string;
 		countryCode: CountryCode;
+		batchNumber?: number;
+		title?: string;
 	},
 	items: Array<{
 		buyerId: string;
@@ -353,6 +357,18 @@ async function syncOrdersForBatch(
 	}>,
 ) {
 	const isJp = batch.countryCode === CountryCode.JP;
+	const settings = await tx.setting.findUnique({
+		where: { id: "singleton" },
+		select: { deadlineBatchHours: true },
+	});
+	const deadlineHours = settings?.deadlineBatchHours ?? 24;
+	const deadlinePayment = new Date(
+		Date.now() + deadlineHours * 60 * 60 * 1000,
+	);
+	const batchLabel =
+		batch.batchNumber !== undefined
+			? `${batch.countryCode}-${String(batch.batchNumber).padStart(3, "0")}`
+			: (batch.title ?? batch.id);
 
 	// Group items by buyerId
 	const itemsByBuyer = new Map<string, typeof items>();
@@ -405,30 +421,30 @@ async function syncOrdersForBatch(
 			},
 		});
 
+		let missingPrice = false;
+		const itemDetail = buyerItems.map((i) => {
+			const rawPrice = isJp
+				? (i.hargaJualPerBuyer ?? i.hargaPerBuyer)
+				: i.hargaPerBuyer;
+			if (rawPrice === null || rawPrice === undefined) missingPrice = true;
+			return {
+				item_name: i.description,
+				qty: i.pcs || 1,
+				harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
+			};
+		});
+		const totalAmount = itemDetail.reduce(
+			(sum, d) => sum + d.harga_per_buyer * d.qty,
+			0,
+		);
+
 		if (
 			existingInvoice &&
 			existingInvoice.invoiceStatus !== InvoiceStatus.PAID &&
 			existingInvoice.invoiceStatus !== InvoiceStatus.AWAITING_VERIFICATION &&
 			existingInvoice.payments.length === 0
 		) {
-			let missingPrice = false;
-			const itemDetail = buyerItems.map((i) => {
-				const rawPrice = isJp
-					? (i.hargaJualPerBuyer ?? i.hargaPerBuyer)
-					: i.hargaPerBuyer;
-				if (rawPrice === null || rawPrice === undefined) missingPrice = true;
-				return {
-					item_name: i.description,
-					qty: i.pcs || 1,
-					harga_per_buyer: Math.round(Number(rawPrice ?? 0)),
-				};
-			});
-
 			if (!missingPrice) {
-				const totalAmount = itemDetail.reduce(
-					(sum, d) => sum + d.harga_per_buyer * d.qty,
-					0,
-				);
 				await tx.invoice.update({
 					where: { id: existingInvoice.id },
 					data: {
@@ -437,6 +453,34 @@ async function syncOrdersForBatch(
 					},
 				});
 			}
+		} else if (!existingInvoice && (!missingPrice || isJp)) {
+			const invoice = await tx.invoice.create({
+				data: {
+					buyerId,
+					batchId: batch.id,
+					totalAmount,
+					itemDetail: itemDetail as unknown as Prisma.InputJsonValue,
+					invoiceStatus: InvoiceStatus.UNPAID,
+					deadlinePayment,
+				},
+			});
+
+			const body =
+				isJp && missingPrice
+					? `Pesanan batch ${batchLabel} telah dibuat. Menunggu konfirmasi harga dari admin.`
+					: `Tagihan batch ${batchLabel} sebesar Rp ${totalAmount.toLocaleString("id-ID")} telah dibuat.`;
+
+			await tx.notification.create({
+				data: {
+					buyerId,
+					channel: NotificationChannel.IN_APP,
+					type: NotificationType.INVOICE_NEW,
+					title: "Invoice Baru",
+					body,
+					triggeredByEvent: "BATCH_CREATED",
+					referenceId: invoice.id,
+				},
+			});
 		}
 	}
 
