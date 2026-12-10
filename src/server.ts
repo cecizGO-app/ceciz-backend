@@ -33,6 +33,7 @@ import { pushRouter as buyerPushRouter } from "@/modules/buyer/push/push.routes"
 import { taxRouter as buyerTaxRouter } from "@/modules/buyer/tax/tax.routes";
 import { trackingRouter as buyerTrackingRouter } from "@/modules/buyer/tracking/tracking.routes";
 import { contentRouter } from "@/modules/content/content.routes";
+import { storageRouter } from "@/modules/storage/storage.routes";
 
 const app: Express = express();
 const port = process.env.PORT || 3005;
@@ -115,6 +116,8 @@ app.use(buyerHistoryRouter);
 
 // Content & Public Routes
 app.use(contentRouter);
+app.use(storageRouter);
+app.use(storageRouter);
 
 app.use(notFound);
 app.use(errorHandler);

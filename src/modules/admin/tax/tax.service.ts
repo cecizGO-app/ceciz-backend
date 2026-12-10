@@ -10,6 +10,7 @@ import {
 import { AppError } from "@/lib/errors";
 import { buildMeta, getPaginationArgs } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { normalizeR2Url } from "@/lib/r2";
 import { calcPenalty } from "@/services/penalty.service";
 import { sendPushToBuyer } from "@/services/push.service";
 import type {
@@ -418,7 +419,7 @@ export async function getTaxInvoiceById(id: string) {
 			id: p.id,
 			amount: Number(p.amount),
 			paymentMethod: p.paymentMethod,
-			taxPaymentProofUrl: p.taxPaymentProofUrl,
+			taxPaymentProofUrl: normalizeR2Url(p.taxPaymentProofUrl),
 			taxVerificationStatus: p.taxVerificationStatus,
 			paymentDate: p.paymentDate,
 			rejectReason: p.rejectReason,
@@ -846,7 +847,7 @@ export async function getTaxPayments(query: GetTaxPaymentsAdminQuery) {
 		buyer: p.buyer,
 		amount: Number(p.amount),
 		paymentMethod: p.paymentMethod,
-		taxPaymentProofUrl: p.taxPaymentProofUrl,
+		taxPaymentProofUrl: normalizeR2Url(p.taxPaymentProofUrl),
 		taxVerificationStatus: p.taxVerificationStatus,
 		paymentDate: p.paymentDate,
 		rejectReason: p.rejectReason,
