@@ -39,7 +39,13 @@ vi.mock("@/lib/prisma", () => ({
 		payment: {
 			findFirst: vi.fn(),
 			findMany: vi.fn(),
+			count: vi.fn(),
 			create: vi.fn(),
+		},
+		poAlbum: {
+			findMany: vi.fn(),
+			findFirst: vi.fn(),
+			count: vi.fn(),
 		},
 		taxInvoice: {
 			findMany: vi.fn(),
@@ -49,6 +55,7 @@ vi.mock("@/lib/prisma", () => ({
 		taxPayment: {
 			findFirst: vi.fn(),
 			findMany: vi.fn(),
+			count: vi.fn(),
 			create: vi.fn(),
 		},
 		tracking: {
@@ -609,6 +616,91 @@ describe("Buyer Tax & Tracking integration", () => {
 			shopee_checkout_url: "https://shopee.co.id/checkout",
 			google_form_open: true,
 			shopee_open: true,
+		});
+	});
+});
+
+describe("Buyer PO Albums & Payment History integration", () => {
+	it("returns buyer's own PO albums on GET /api/v1/buyer/po-albums", async () => {
+		mockSession();
+		const now = new Date("2026-12-10T10:00:00Z");
+		vi.mocked(prisma.poAlbum.findMany).mockResolvedValue([
+			{
+				id: "po-1",
+				buyerId: "buyer-1",
+				batchNumber: "KR-001",
+				itemName: "NCT DREAM Album",
+				orderType: "PO_ALBUM",
+				memberName: "Jaemin",
+				qty: 1,
+				totalQty: 5,
+				harga: "200000",
+				totalHarga: "200000",
+				dpAmount: "100000",
+				dpMethod: "BCA",
+				dpPaid: true,
+				fpAmount: "100000",
+				fpMethod: "BCA",
+				fpPaid: true,
+				coStatus: "COMPLETED",
+				trackingStatus: TrackingStatus.DONE,
+				notes: null,
+				createdAt: now,
+				updatedAt: now,
+			},
+		] as never);
+		vi.mocked(prisma.poAlbum.count).mockResolvedValue(1);
+
+		const res = await request(app).get("/api/v1/buyer/po-albums");
+		expect(res.status).toBe(200);
+		expect(res.body.success).toBe(true);
+		expect(res.body.data).toHaveLength(1);
+		expect(res.body.data[0]).toMatchObject({
+			id: "po-1",
+			buyerId: "buyer-1",
+			batchNumber: "KR-001",
+			paymentStatus: "PAID",
+			total: 200000,
+		});
+	});
+
+	it("returns approved tax payments alongside regular payments on GET /api/v1/buyer/history/payments", async () => {
+		mockSession();
+		const now = new Date("2026-12-10T10:00:00Z");
+		vi.mocked(prisma.payment.findMany).mockResolvedValue([]);
+		vi.mocked(prisma.payment.count).mockResolvedValue(0);
+		vi.mocked(prisma.taxPayment.findMany).mockResolvedValue([
+			{
+				id: "tpay-1",
+				taxInvoiceId: "tax-inv-1",
+				amount: "14000",
+				paymentMethod: "BCA",
+				paymentDate: now,
+				taxPaymentProofUrl: "https://r2.test/tax.png",
+				taxVerificationStatus: VerificationStatus.APPROVED,
+				verifiedAt: now,
+				createdAt: now,
+				updatedAt: now,
+				taxInvoice: {
+					id: "tax-inv-1",
+					releaseName: "TAX 1",
+					releasePeriod: "Desember 2026",
+					status: TaxInvoiceStatus.PAID,
+				},
+			},
+		] as never);
+		vi.mocked(prisma.taxPayment.count).mockResolvedValue(1);
+
+		const res = await request(app).get("/api/v1/buyer/history/payments");
+		expect(res.status).toBe(200);
+		expect(res.body.success).toBe(true);
+		expect(res.body.data).toHaveLength(1);
+		expect(res.body.data[0]).toMatchObject({
+			id: "tpay-1",
+			type: "TAX",
+			tax_invoice_id: "tax-inv-1",
+			amount: 14000,
+			verification_status: VerificationStatus.APPROVED,
 		});
 	});
 });

@@ -117,6 +117,11 @@ export const openApiSpec = {
 			description: "Pengelolaan langganan Web Push notification (VAPID)",
 		},
 		{
+			name: "Buyer - PO Albums",
+			description:
+				"Daftar dan detail pesanan PO Album / CO Web milik buyer yang login (read-only)",
+		},
+		{
 			name: "Buyer - History",
 			description:
 				"Riwayat batch yang telah lunas dan pembayaran yang disetujui",
@@ -3010,12 +3015,123 @@ export const openApiSpec = {
 				},
 			},
 		},
+		"/api/v1/buyer/po-albums": {
+			get: {
+				tags: ["Buyer - PO Albums"],
+				summary: "Daftar Pesanan PO Album Milik Buyer",
+				description:
+					"Mengambil daftar pesanan PO Album / CO Web milik buyer yang sedang login (read-only) dengan dukungan filter dan paginasi.",
+				security: [{ cookieAuth: [] }],
+				parameters: [
+					{
+						name: "search",
+						in: "query",
+						required: false,
+						schema: { type: "string" },
+					},
+					{
+						name: "paymentStatus",
+						in: "query",
+						required: false,
+						schema: {
+							type: "string",
+							enum: ["ALL", "DP_PENDING", "AWAITING_FP", "PAID"],
+						},
+					},
+					{
+						name: "coStatus",
+						in: "query",
+						required: false,
+						schema: {
+							type: "string",
+							enum: [
+								"ALL",
+								"NOT_STARTED",
+								"CO_OPEN",
+								"ORDER_SUBMITTED",
+								"COMPLETED",
+							],
+						},
+					},
+					{
+						name: "trackingStatus",
+						in: "query",
+						required: false,
+						schema: {
+							type: "string",
+							enum: [
+								"ALL",
+								"PO",
+								"ON_SELLER_HAND",
+								"ARRIVED_WH_LUAR",
+								"OTW_INA",
+								"ARRIVED_WH_INA",
+								"BISA_DI_CO",
+								"DONE",
+							],
+						},
+					},
+					{
+						name: "orderType",
+						in: "query",
+						required: false,
+						schema: { type: "string", enum: ["ALL", "PO_ALBUM"] },
+					},
+					{
+						name: "country",
+						in: "query",
+						required: false,
+						schema: { type: "string", enum: ["CH", "KR", "TH", "JP", "INA"] },
+					},
+					{
+						name: "page",
+						in: "query",
+						required: false,
+						schema: { type: "integer", default: 1 },
+					},
+					{
+						name: "limit",
+						in: "query",
+						required: false,
+						schema: { type: "integer", default: 20 },
+					},
+				],
+				responses: {
+					"200": { description: "Berhasil mengambil daftar PO Album buyer" },
+					"401": { description: "Unauthorized" },
+					"403": { description: "Forbidden" },
+				},
+			},
+		},
+		"/api/v1/buyer/po-albums/{id}": {
+			get: {
+				tags: ["Buyer - PO Albums"],
+				summary: "Detail Pesanan PO Album Milik Buyer",
+				description:
+					"Mengambil detail satu pesanan PO Album / CO Web milik buyer yang sedang login.",
+				security: [{ cookieAuth: [] }],
+				parameters: [
+					{
+						name: "id",
+						in: "path",
+						required: true,
+						schema: { type: "string" },
+					},
+				],
+				responses: {
+					"200": { description: "Berhasil mengambil detail PO Album buyer" },
+					"401": { description: "Unauthorized" },
+					"403": { description: "Forbidden" },
+					"404": { description: "Pesanan PO Album tidak ditemukan" },
+				},
+			},
+		},
 		"/api/v1/buyer/history/payments": {
 			get: {
 				tags: ["Buyer - History"],
-				summary: "Riwayat Pembayaran yang Disetujui",
+				summary: "Riwayat Pembayaran yang Disetujui (Batch & Tax)",
 				description:
-					"Mengambil daftar riwayat seluruh transaksi pembayaran milik buyer yang status verifikasinya telah disetujui (APPROVED).",
+					"Mengambil daftar riwayat seluruh transaksi pembayaran milik buyer yang status verifikasinya telah disetujui (APPROVED), menggabungkan pembayaran invoice batch reguler (payments) dan pembayaran pajak (tax_payments).",
 				security: [{ cookieAuth: [] }],
 				parameters: [
 					{
